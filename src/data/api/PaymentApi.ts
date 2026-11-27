@@ -13,8 +13,7 @@ import {
   mapPaymentTransaction,
 } from '../../utils/paymentUtils';
 import { httpClient } from './httpClient';
-import { getDevCcavenueInitiateOverrides } from '../../constants/ccavenueEnv';
-import { PAYMENT_TYPE, resolvePaymentFrom } from '../../utils/paymentPlatform';
+import { Platform } from 'react-native';
 
 export interface PaymentCheckoutInitiateRequest {
   productId: string;
@@ -25,11 +24,19 @@ export interface PaymentCheckoutInitiateRequest {
     conditions: string[];
     comment: string;
   } | null;
-  /** Defaults to checkout (2) for cart / chat payments. */
-  paymentType?: number;
-  /** 1 Web, 2 Android, 3 iOS — auto-detected when omitted. */
-  paymentFrom?: number;
 }
+
+/**
+ * The API records the order's platform (Web / iOS / Android) from this header
+ * (see api/utils/paymentLabels.js → resolveOrderPlatform).
+ */
+const withPlatformHeader = (config?: AxiosRequestConfig): AxiosRequestConfig => ({
+  ...config,
+  headers: {
+    ...(config?.headers ?? {}),
+    'X-Platform': Platform.OS === 'ios' ? 'ios' : 'android',
+  },
+});
 
 const withRetryGet = async <T>(
   request: () => Promise<T>,
@@ -56,7 +63,7 @@ export const PaymentApi = {
     const { data } = await httpClient.post(
       API_ENDPOINTS.PAYMENT_INITIATE,
       buildInitiateBody(body),
-      config,
+      withPlatformHeader(config),
     );
     return mapPaymentInitiateResponse(data);
   },
@@ -70,10 +77,11 @@ export const PaymentApi = {
     config?: AxiosRequestConfig,
   ): Promise<PaymentInitiateResponse> {
     const payload = {
-      ...getDevCcavenueInitiateOverrides(),
       productId: body.productId,
-      paymentType: body.paymentType ?? PAYMENT_TYPE.CHECKOUT,
-      paymentFrom: body.paymentFrom ?? resolvePaymentFrom(),
+      // Read by the CCAvenue-era backend (ignored by the N-Genius one, which
+      // takes the platform from X-Platform): 2 = Product Checkout; 1 Web, 2 Android, 3 iOS.
+      paymentType: 2,
+      paymentFrom: Platform.OS === 'ios' ? 3 : 2,
       ...(body.services ? { services: body.services } : {}),
       couponCode: body.couponCode ?? null,
       ...(body.pickDrop !== undefined ? { pickDrop: body.pickDrop } : {}),
@@ -83,7 +91,28 @@ export const PaymentApi = {
     const { data } = await httpClient.post(
       API_ENDPOINTS.PAYMENT_CHECKOUT_INITIATE,
       payload,
-      config,
+      withPlatformHeader(config),
+    );
+    return mapPaymentInitiateResponse(data);
+  },
+
+  /**
+   * B2B subscription purchase (paymentType 3). Only the package, the category
+   * it is bought for and an optional coupon are sent — the API prices it.
+   * Backend: POST /api/payment/subscription/initiate
+   */
+  async initiateSubscriptionPayment(
+    body: { subscriptionId: string; categoryId: string; couponCode?: string | null },
+    config?: AxiosRequestConfig,
+  ): Promise<PaymentInitiateResponse> {
+    const { data } = await httpClient.post(
+      API_ENDPOINTS.PAYMENT_SUBSCRIPTION_INITIATE,
+      {
+        subscriptionId: body.subscriptionId,
+        categoryId: body.categoryId,
+        ...(body.couponCode ? { couponCode: body.couponCode } : {}),
+      },
+      withPlatformHeader(config),
     );
     return mapPaymentInitiateResponse(data);
   },
@@ -99,6 +128,22 @@ export const PaymentApi = {
       );
       return mapPaymentTransaction(data);
     });
+  },
+
+  /**
+   * Re-checks a still-open order with N-Genius (server-to-server) and returns
+   * the up-to-date transaction. Backend: POST /api/payment/transaction/:orderId/verify
+   */
+  async verifyTransaction(
+    orderId: string,
+    config?: AxiosRequestConfig,
+  ): Promise<PaymentTransaction> {
+    const { data } = await httpClient.post(
+      `${API_ENDPOINTS.PAYMENT_TRANSACTION}/${encodeURIComponent(orderId)}/verify`,
+      null,
+      config,
+    );
+    return mapPaymentTransaction(data);
   },
 
   async getTransactions(

@@ -6,7 +6,7 @@ import {
   PaymentInitiateResponse,
   PaymentTransaction,
 } from '../types/payment.types';
-import { getPaymentErrorMessage } from '../utils/paymentUtils';
+import { getPaymentErrorMessage, toPaymentRequestError } from '../utils/paymentUtils';
 import { downloadPaymentInvoiceFile } from '../utils/invoiceDownload';
 
 export const paymentService = {
@@ -25,7 +25,7 @@ export const paymentService = {
   },
 
   /**
-   * Buyer cart checkout — product price + add-on services via CCAvenue.
+   * Buyer cart checkout — product price + add-on services via Network International.
    * Backend: POST /api/payment/checkout/initiate
    */
   async initiateCheckoutPayment(
@@ -38,7 +38,8 @@ export const paymentService = {
     try {
       return await PaymentApi.initiateCheckoutPayment(request, config);
     } catch (error) {
-      throw new Error(getPaymentErrorMessage(error));
+      // Keeps `code`/`data` so checkout can react to DELIVERY_QUOTE_CHANGED.
+      throw toPaymentRequestError(error);
     }
   },
 
@@ -65,20 +66,36 @@ export const paymentService = {
   },
 
   /**
-   * Poll transaction until terminal status or timeout.
-   * Backend callback processes payment asynchronously.
+   * Re-checks an open order with N-Genius via the API and returns it.
+   * Falls back to the stored transaction if the verify call fails.
+   */
+  async verifyTransaction(
+    orderId: string,
+    config?: AxiosRequestConfig,
+  ): Promise<PaymentTransaction> {
+    try {
+      return await PaymentApi.verifyTransaction(orderId, config);
+    } catch {
+      return paymentService.getTransaction(orderId, config);
+    }
+  },
+
+  /**
+   * Poll until the order reaches a final status or the timeout passes — same
+   * as the web result page: each poll asks the API to re-verify with N-Genius,
+   * so the outcome is known even if the webhook hasn't arrived yet.
    */
   async waitForTransactionStatus(
     orderId: string,
     options: { timeoutMs?: number; intervalMs?: number } = {},
   ): Promise<PaymentTransaction> {
-    const timeoutMs = options.timeoutMs ?? 90000;
-    const intervalMs = options.intervalMs ?? 2500;
+    const timeoutMs = options.timeoutMs ?? 60000;
+    const intervalMs = options.intervalMs ?? 3000;
     const started = Date.now();
     let last: PaymentTransaction | null = null;
 
     while (Date.now() - started < timeoutMs) {
-      last = await paymentService.getTransaction(orderId);
+      last = await paymentService.verifyTransaction(orderId);
       if (
         last.status === 'SUCCESS' ||
         last.status === 'FAILED' ||

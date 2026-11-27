@@ -4,6 +4,7 @@ import { SearchApi } from '../data/api/searchApi';
 import { ProductDTO } from '../data/dto/ProductDTO';
 import { FeedReelDto } from '../data/dto/FeedDTO';
 import { PopularSearchesData, SearchListingItem } from '../types/search.types';
+import { resolveListingPriceAmount } from '../utils/listingPrice';
 
 const mapProductDtoToListing = (dto: ProductDTO): SearchListingItem => {
   const id = dto._id ?? dto.id ?? '';
@@ -11,7 +12,7 @@ const mapProductDtoToListing = (dto: ProductDTO): SearchListingItem => {
   return {
     id,
     title: dto.title ?? dto.name ?? 'Listing',
-    price: typeof dto.productPriceValue === 'number' ? dto.productPriceValue : (dto.price ?? 0),
+    price: resolveListingPriceAmount(dto) ?? 0,
     currency: dto.currency ?? 'AED',
     location: dto.location ?? dto.city ?? 'UAE',
     imageUrl: imagePath ? ProductApi.withBase(imagePath) : '',
@@ -30,7 +31,7 @@ const mapFeedReelToListing = (item: FeedReelDto): SearchListingItem => {
   return {
     id,
     title: item.title ?? 'Listing',
-    price: item.price ?? 0,
+    price: resolveListingPriceAmount(item) ?? 0,
     currency: item.currency ?? 'AED',
     location: item.location ?? 'UAE',
     imageUrl: imagePath ? ProductApi.withBase(imagePath) : '',

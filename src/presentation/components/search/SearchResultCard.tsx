@@ -16,6 +16,7 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { SearchListingItem } from '../../../types/search.types';
+import { formatResolvedListingPrice } from '../../../utils/listingPrice';
 import { PromotedBadge } from '../common/PromotedBadge';
 import {
   LISTING_STATUS_TONE_STYLES,
@@ -76,7 +77,7 @@ export const SearchResultCard = memo<Props>(
       transform: [{ scale: scale.value }],
     }));
 
-    const priceLabel = `${item.currency} ${item.price.toLocaleString()}`;
+    const priceLabel = formatResolvedListingPrice(item.price, item.currency);
     const statusBadge = resolveListingStatusBadge(item);
 
     return (
@@ -184,7 +185,10 @@ export const SearchResultCard = memo<Props>(
       ) : null}*/}
 
           <View style={styles.topContent} pointerEvents="none">
-            <Text style={styles.title} numberOfLines={3}>
+            <Text
+              style={[styles.title, item.isPromoted && styles.titleWithPromotedBadge]}
+              numberOfLines={3}
+            >
               {item.title}
             </Text>
           </View>
@@ -303,6 +307,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     lineHeight: 16,
   },
+  // Reserves room for the promoted badge sitting in the same top-right corner, so a long
+  // title's first line never runs underneath it.
+  titleWithPromotedBadge: {
+    paddingRight: 78,
+  },
   bottomContent: {
     position: 'absolute',
     left: 10,
@@ -348,7 +357,7 @@ const styles = StyleSheet.create({
   promotedBadge: {
     position: 'absolute',
     top: 10,
-    left: 10,
+    right: 10,
   },
   playBadge: {
     position: 'absolute',

@@ -22,6 +22,20 @@ export const CartApi = {
   },
 
   /**
+   * Seller-only: cancel a previously accepted offer — releases the product hold and
+   * soft-deletes the buyer's cart row. Backend: POST /api/cart/cancel-offer { chatId }
+   */
+  async cancelOffer(chatId: string): Promise<{ holdReleased: boolean; cartDeleted: boolean }> {
+    const { data } = await httpClient.post<{
+      data?: { holdReleased?: boolean; cartDeleted?: boolean };
+    }>(API_ENDPOINTS.CART_CANCEL_OFFER, { chatId });
+    return {
+      holdReleased: Boolean(data?.data?.holdReleased),
+      cartDeleted: Boolean(data?.data?.cartDeleted),
+    };
+  },
+
+  /**
    * Persist seller-approved Preelly inspection conditions onto the buyer's cart.
    * Backend: POST /api/cart/preelly-conditions
    */

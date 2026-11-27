@@ -431,8 +431,9 @@ export const getTextInputConfig = (field: FormField) => {
   const name = field.fieldName.toLowerCase();
   const title = field.fieldTitle.toLowerCase();
 
-  if (name.includes('phone')) {
-    return { keyboardType: 'phone-pad' as const };
+  // Contact / phone / mobile / WhatsApp fields (fieldName is often `contactnumber`).
+  if (/phone|mobile|whatsapp|contact\s*_?\s*(number|no)/.test(`${name} ${title}`)) {
+    return { keyboardType: 'phone-pad' as const, isPhone: true };
   }
   if (name.includes('price') || title.includes('price')) {
     return { keyboardType: 'numeric' as const, suffix: 'AED' };

@@ -19,6 +19,7 @@ import {
   stripProductUrls,
 } from '../../../utils/chatMessageUtils';
 import { resolveListingOwnerId } from '../../../utils/reelShareUtils';
+import { formatResolvedListingPrice, resolveListingPriceAmount } from '../../../utils/listingPrice';
 import { THREAD_UI } from '../../screens/chat/chatThreadStyles';
 
 type BubbleVariant = 'incoming' | 'outgoing';
@@ -103,14 +104,7 @@ export const ChatMessageRichContent: React.FC<Props> = ({ text, variant }) => {
       ? ProductApi.withBase(product.images[0])
       : null;
 
-  const priceLabel =
-    product?.price != null
-      ? new Intl.NumberFormat('en-US', {
-          style: 'currency',
-          currency: product.currency || 'AED',
-          minimumFractionDigits: 0,
-        }).format(product.price)
-      : null;
+  const priceLabel = formatResolvedListingPrice(resolveListingPriceAmount(product), product?.currency);
 
   return (
     <View>

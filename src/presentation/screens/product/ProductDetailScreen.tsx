@@ -19,7 +19,9 @@ import { RootStackParamList } from '../../navigation/types';
 import { useProductDetail } from '../../hooks/useProductDetail';
 import { useProductChatInit } from '../../hooks/useProductChatInit';
 import { useAppDispatch } from '../../hooks/useRedux';
-import { likeProduct, saveProduct } from '../../redux/slices/productSlice';
+import { useRequireAuth } from '../../hooks/useRequireAuth';
+import { likeProduct, markProductViewed, saveProduct } from '../../redux/slices/productSlice';
+import { shouldSkipProductView } from '../../../services/productView.service';
 import { ProductImageCarousel } from '../../components/productDetail/ProductImageCarousel';
 import { ProductHeaderCard } from '../../components/productDetail/ProductHeaderCard';
 import { ProductStatsRow } from '../../components/productDetail/ProductStatsRow';
@@ -43,6 +45,7 @@ export const ProductDetailScreen: React.FC<Props> = ({ navigation, route }) => {
   const insets = useSafeAreaInsets();
   const { detail, loading, refreshing, onRefresh } = useProductDetail(productId, seedProduct);
   const { openProductChat, openingChat } = useProductChatInit();
+  const { requireAuth } = useRequireAuth();
   const [localLiked, setLocalLiked] = useState<boolean | null>(null);
   const [localSaved, setLocalSaved] = useState<boolean | null>(null);
 
@@ -55,24 +58,30 @@ export const ProductDetailScreen: React.FC<Props> = ({ navigation, route }) => {
     if (!detail) {
       return;
     }
-    openShare(productToSharePayload(detail.product, 'product'));
-  }, [detail, openShare]);
+    requireAuth('Please sign in to share this listing.', () =>
+      openShare(productToSharePayload(detail.product, 'product')),
+    );
+  }, [detail, openShare, requireAuth]);
 
   const handleLike = useCallback(() => {
     if (!detail) {
       return;
     }
-    dispatch(likeProduct(detail.product.id));
-    setLocalLiked(prev => !(prev ?? detail.product.liked));
-  }, [detail, dispatch]);
+    requireAuth('Please sign in to like this listing.', () => {
+      dispatch(likeProduct(detail.product.id));
+      setLocalLiked(prev => !(prev ?? detail.product.liked));
+    });
+  }, [detail, dispatch, requireAuth]);
 
   const handleSave = useCallback(() => {
     if (!detail) {
       return;
     }
-    dispatch(saveProduct(detail.product.id));
-    setLocalSaved(prev => !(prev ?? detail.product.isSaved));
-  }, [detail, dispatch]);
+    requireAuth('Please sign in to save this listing.', () => {
+      dispatch(saveProduct(detail.product.id));
+      setLocalSaved(prev => !(prev ?? detail.product.isSaved));
+    });
+  }, [detail, dispatch, requireAuth]);
 
   const handleShowMap = useCallback(async () => {
     if (!detail) {
@@ -158,6 +167,37 @@ export const ProductDetailScreen: React.FC<Props> = ({ navigation, route }) => {
     });
   }, [detail, isSaved, navigation]);
 
+  // Same watch-threshold view tracking as Reels: fires once ≥50% of the video is watched
+  // (VideoPlayer's own threshold), deduped via the shared in-memory guard, then dispatches the
+  // same thunk which picks video-view (authenticated) vs. view (guest) by auth state.
+  const watchTrackingEnabled = Boolean(
+    detail?.product.videoUrl?.trim() &&
+      detail &&
+      !shouldSkipProductView(detail.product.id, detail.product.isViewed),
+  );
+
+  const handleWatchThresholdReached = useCallback(() => {
+    if (!detail || shouldSkipProductView(detail.product.id, detail.product.isViewed)) {
+      return;
+    }
+    dispatch(
+      markProductViewed({ productId: detail.product.id, isViewed: detail.product.isViewed }),
+    );
+  }, [detail, dispatch]);
+
+  const openImageViewer = useCallback(
+    (initialIndex: number) => {
+      if (!detail?.images.length) {
+        return;
+      }
+      navigation.navigate('ProductImageViewer', {
+        images: detail.images,
+        initialIndex,
+      });
+    },
+    [detail, navigation],
+  );
+
   if (loading && !detail) {
     return (
       <View style={[pdStyles.screen, styles.center]}>
@@ -198,11 +238,15 @@ export const ProductDetailScreen: React.FC<Props> = ({ navigation, route }) => {
             <ProductImageCarousel
               images={detail.images}
               onCounterPress={openImageGallery}
+              onImagePress={openImageViewer}
+              videoUrl={detail.product.videoUrl}
+              watchTrackingEnabled={watchTrackingEnabled}
+              onWatchThresholdReached={handleWatchThresholdReached}
             />
             <View
               style={{ position: 'absolute', bottom: 0, left: 0, right: 0 }}
             >
-              <ProductHeaderCard detail={detail} />
+              {/* <ProductHeaderCard detail={detail} /> */}
 
               <View style={pdStyles.detail_section}>
                 <ProductStatsRow
@@ -245,6 +289,8 @@ export const ProductDetailScreen: React.FC<Props> = ({ navigation, route }) => {
             />
           </View>*/}
 
+          <ProductHeaderCard detail={detail} />
+          
           <View style={pdStyles.section}>
             <Text style={pdStyles.sectionTitle}>Overview</Text>
             <ProductOverviewGrid attributes={detail.productAttributes} />
@@ -280,10 +326,14 @@ export const ProductDetailScreen: React.FC<Props> = ({ navigation, route }) => {
             <SellerInfoCard
               seller={detail.seller}
               onViewAll={() =>
-                navigation.navigate('OtherProfile', { userId: detail.seller.id })
+                requireAuth('Please sign in to view this profile.', () =>
+                  navigation.navigate('OtherProfile', { userId: detail.seller.id }),
+                )
               }
               onPressSeller={(sellerId) =>
-                navigation.navigate('OtherProfile', { userId: sellerId })
+                requireAuth('Please sign in to view this profile.', () =>
+                  navigation.navigate('OtherProfile', { userId: sellerId }),
+                )
               }
             />
           </View>

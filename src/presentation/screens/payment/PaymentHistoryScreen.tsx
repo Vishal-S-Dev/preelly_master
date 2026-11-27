@@ -17,6 +17,7 @@ import { useInvoiceDownload } from '../../hooks/useInvoiceDownload';
 import { usePaymentHistory } from '../../hooks/usePaymentHistory';
 import { useStableSafeAreaInsets } from '../../hooks/useStableSafeAreaInsets';
 import { PAYMENT_COLORS, paymentStyles } from './paymentStyles';
+import { hasPickDrop } from '../delivery/OrderDeliveryScreen';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'PaymentHistory'>;
 
@@ -58,7 +59,18 @@ export const PaymentHistoryScreen: React.FC<Props> = ({ navigation }) => {
         status: item.status,
         message: item.failureReason,
       };
-      if (item.status === 'SUCCESS') {
+      const warehouseBookingId = (item.raw?.warehouseBooking as { id?: string } | undefined)?.id;
+      if (warehouseBookingId) {
+        // Storage payment → its booking (pickup tracking + storage), as on web Orders.
+        if (item.status === 'SUCCESS') {
+          navigation.navigate('WarehouseBooking', { bookingId: warehouseBookingId });
+        } else {
+          navigation.navigate('MoveToWarehouse', { bookingId: warehouseBookingId, step: 'review' });
+        }
+      } else if (item.status === 'SUCCESS' && hasPickDrop(item)) {
+        // Purchase with Pick & Drop → courier status and tracking (web: order detail page).
+        navigation.navigate('OrderDelivery', { orderId: item.orderId });
+      } else if (item.status === 'SUCCESS') {
         navigation.navigate('PaymentSuccess', common);
       } else if (item.status === 'CANCELLED') {
         navigation.navigate('PaymentCancelled', common);

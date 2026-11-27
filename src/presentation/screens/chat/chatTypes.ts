@@ -254,36 +254,53 @@ export function searchChatRows(rows: ChatRow[], query: string): ChatRow[] {
   });
 }
 
+/**
+ * `POST /api/chats` (`createOrGetProductChat`) persists a real `Chat` document synchronously
+ * the moment a thread is opened — e.g. tapping "Message" on a user's profile — well before
+ * the viewer ever types anything. Without this filter, every such tap left a permanent,
+ * empty-looking row in the inbox (no preview text, nothing to show) even if the viewer
+ * backed out without sending a word. `lastMessage` is only ever set by the backend once a
+ * real message — text OR attachment-only, which still gets a non-empty display fallback (the
+ * filename) — actually goes through (see `chats.js`'s message-send routes), so an empty/
+ * blank `lastMessage` reliably means "this thread has never had a message sent in it yet."
+ * This only affects what the *list* shows — the thread itself, and the ability to open and
+ * message in it, are completely unaffected; it reappears here the moment a message is sent.
+ */
+const hasEverBeenMessaged = (thread: ChatThread): boolean => Boolean(thread.lastMessage?.trim());
+
 export function filterThreads(
   threads: ChatThread[],
   filter: ChatFilter,
   cartProductIds?: Set<string>,
 ): ChatThread[] {
+  const withMessages = threads.filter(hasEverBeenMessaged);
   switch (filter) {
     case 'Cart':
-      return threads.filter(t => Boolean(t.productId) && cartProductIds?.has(t.productId as string));
+      return withMessages.filter(
+        t => Boolean(t.productId) && cartProductIds?.has(t.productId as string),
+      );
     case 'Buying':
-      return threads.filter(
+      return withMessages.filter(
         t =>
           t.kind === 'product' &&
           t.viewerRole === 'buyer' &&
           resolveChatRowPresentation(t) === 'product',
       );
     case 'Selling':
-      return threads.filter(
+      return withMessages.filter(
         t =>
           t.kind === 'product' &&
           t.viewerRole === 'seller' &&
           resolveChatRowPresentation(t) === 'product',
       );
     case 'Unread':
-      return threads.filter(t => t.unreadForViewer > 0);
+      return withMessages.filter(t => t.unreadForViewer > 0);
     case 'Groups':
-      return threads.filter(t => resolveChatRowPresentation(t) === 'group');
+      return withMessages.filter(t => resolveChatRowPresentation(t) === 'group');
     case 'Following':
-      return threads;
+      return withMessages;
     case 'All':
     default:
-      return threads;
+      return withMessages;
   }
 }

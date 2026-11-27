@@ -1,5 +1,7 @@
 import React, { useCallback, useMemo } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { isPinPlaced } from '../../../../../utils/mapRegionUtils';
+import { isMapsNativeModuleAvailable } from '../../../../../utils/mapsNativeModule';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { FormField } from '../../../../../types/dynamicForm.types';
 import { EditProductStackParamList } from '../../../../../types/editProduct.types';
@@ -53,8 +55,18 @@ export const EditAdvancedDetailsFormScreen: React.FC<Props> = ({ navigation }) =
   const hasLocationFormFields = Boolean(locateField || buildingField);
 
   const onNext = useCallback(() => {
+    // The map pin is the courier pickup point for Pick & Drop (Lalamove): it must
+    // be placed by the seller, never left on the default start — same check as
+    // web PostAdPage (the API refuses Pick & Drop for an unplaced pin).
+    if (isMapsNativeModuleAvailable() && !isPinPlaced(locationLatitude, locationLongitude)) {
+      Alert.alert(
+        'Place the map pin',
+        "Please place the map pin on your item's exact location. This is where a courier collects it for Pick & Drop.",
+      );
+      return;
+    }
     navigation.navigate('EditProductPreviewStep');
-  }, [navigation]);
+  }, [locationLatitude, locationLongitude, navigation]);
 
   const syncLocateYourItem = useCallback(
     (value: string) => {

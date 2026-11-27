@@ -12,6 +12,7 @@ import {
   resolveListingPhone,
   resolveListingPrice,
 } from './resolveListingPrice';
+import { isPinPlaced } from './mapRegionUtils';
 
 export interface BuildProductFormOptions {
   contactName?: string;
@@ -203,6 +204,18 @@ export const buildProductFormData = (
   appendIfPresent(formData, 'area', area);
   appendIfPresent(formData, 'locateyouritem', landmark);
   appendIfPresent(formData, 'buildingstreetname', buildingStreet);
+  // The map pin = Lalamove pickup point for Pick & Drop (web PostAdPage sends
+  // latitude / longitude / locationAddress). Only a pin the seller placed is
+  // sent, so an untouched default never overwrites a listing's saved location.
+  if (isPinPlaced(draft.locationLatitude, draft.locationLongitude)) {
+    appendIfPresent(formData, 'latitude', draft.locationLatitude);
+    appendIfPresent(formData, 'longitude', draft.locationLongitude);
+    appendIfPresent(
+      formData,
+      'locationAddress',
+      [buildingStreet, location].filter(Boolean).join(', '),
+    );
+  }
   appendIfPresent(formData, 'brand', brand);
   appendIfPresent(formData, 'year', manufacturingYear);
   appendIfPresent(formData, 'contactName', options.contactName);

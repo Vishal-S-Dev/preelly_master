@@ -2,9 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Dimensions,
   FlatList,
+  LayoutChangeEvent,
   ListRenderItem,
   RefreshControl,
+  StatusBar,
   StyleSheet,
+  useWindowDimensions,
   View,
   ViewToken,
 } from 'react-native';
@@ -42,7 +45,13 @@ import {
   togglePause,
 } from '../../redux/slices/productSlice';
 
-const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get('window');
+// Horizontal (tab-swipe) sizing only — a one-time snapshot is fine here since it's not what
+// caused the vertical reel-paging bug below. Page height instead comes from `useWindowDimensions`
+// inside `FeedPage`: a `Dimensions.get('window')` snapshot taken at JS-module-evaluation time can
+// be shorter than the window's real, settled height once the edge-to-edge/translucent status bar
+// takes effect (see `<StatusBar translucent .../>` above) — the mismatch left a sliver of the
+// next reel visible at the bottom of the current one on some devices.
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 const VIEWABILITY_CONFIG = {
   minimumViewTime: 200,
@@ -85,6 +94,17 @@ const FeedPage: React.FC<FeedPageProps> = ({
   const dispatch = useAppDispatch();
   const flatListRef = useRef<FlatList<Product>>(null);
   const { collapse: collapseTabBar } = useTabBarExpansion();
+  // `useWindowDimensions` only seeds an initial value — it can still misreport the real usable
+  // height on some Android OEM builds once translucent system bars are involved (observed: a
+  // sliver of the next reel remained visible just above the 3-button nav bar even after
+  // switching from a one-time `Dimensions.get` snapshot to this hook). Measuring the actual
+  // rendered container via `onLayout` sidesteps every OS/OEM inconsistency in how bar insets get
+  // reported, since it's the real pixel height regardless of how it got there.
+  const { height: windowHeight } = useWindowDimensions();
+  const [screenHeight, setScreenHeight] = useState(windowHeight);
+  const onPageWrapperLayout = useCallback((event: LayoutChangeEvent) => {
+    setScreenHeight(event.nativeEvent.layout.height);
+  }, []);
   const { products, page, hasMore, loading, refreshing, activeIndex } = useAppSelector(
     state => state.product.feeds[feedType],
   );
@@ -125,7 +145,7 @@ const FeedPage: React.FC<FeedPageProps> = ({
 
   const renderItem: ListRenderItem<Product> = useCallback(
     ({ item, index }) => (
-      <View style={styles.page}>
+      <View style={[styles.page, { height: screenHeight }]}>
         <ReelCard
           product={item}
           isActive={isSelected && index === activeIndex}
@@ -156,27 +176,28 @@ const FeedPage: React.FC<FeedPageProps> = ({
       onOpenDetail,
       onQuickView,
       onShare,
+      screenHeight,
     ],
   );
 
   const getItemLayout = useCallback(
     (_: ArrayLike<Product> | null | undefined, index: number) => ({
       index,
-      length: SCREEN_HEIGHT,
-      offset: SCREEN_HEIGHT * index,
+      length: screenHeight,
+      offset: screenHeight * index,
     }),
-    [],
+    [screenHeight],
   );
 
   return (
-    <View style={styles.pageWrapper}>
+    <View style={styles.pageWrapper} onLayout={onPageWrapperLayout}>
       <FlatList
         ref={flatListRef}
         data={products}
         keyExtractor={item => item.id}
         renderItem={renderItem}
         pagingEnabled
-        snapToInterval={SCREEN_HEIGHT}
+        snapToInterval={screenHeight}
         decelerationRate="fast"
         getItemLayout={getItemLayout}
         windowSize={3}
@@ -354,6 +375,12 @@ export const FeedScreen: React.FC = () => {
   return (
     <ReelPlaybackProvider value={isPlaybackAllowed && !isActionSheetOpen}>
       <View style={styles.container}>
+        {/* Force the transparent/edge-to-edge status bar this screen needs, instead of relying
+            on RN's StatusBar prop "stack" reverting to it on its own — some Android OEM builds
+            (e.g. MIUI/HyperOS) don't reliably restore it after another screen (OTP, image
+            viewer, etc.) pushed an opaque one, leaving a solid color bar over the video instead
+            of the intended full-bleed edge-to-edge look. */}
+        <StatusBar translucent backgroundColor="transparent" barStyle="light-content" />
         <TopHeader
           muted={muted}
           onToggleMute={() => setMuted(prev => !prev)}
@@ -406,7 +433,8 @@ export const FeedScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#000' },
-  page: { height: SCREEN_HEIGHT },
+  // `height` is applied inline (see `renderItem`) from the live `useWindowDimensions()` value.
+  page: {},
   pagerRow: {
     flex: 1,
     flexDirection: 'row',

@@ -16,7 +16,7 @@ export const FormFieldWrapper = memo<Props>(({ label, required = true, helperTex
       {required ? '*' : ''}
     </Text>
     {children}
-    {helperText ? <Text style={formStyles.helper}>{helperText}</Text> : null}
+    {/* {helperText ? <Text style={formStyles.helper}>{helperText}</Text> : null} */}
   </View>
 ));
 

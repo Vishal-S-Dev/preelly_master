@@ -19,7 +19,9 @@ import { shouldSkipProductView } from '../../services/productView.service';
 import { formatPostedDate } from '../../services/product.service';
 import { getProductFieldIcon } from '../../utils/productFieldIcons';
 import { getShortLocationLabel } from '../../utils/locationLabel';
-import { useAppDispatch, useAppSelector } from '../hooks/useRedux';
+import { appFont } from '../../utils/fonts';
+import { useAppDispatch } from '../hooks/useRedux';
+import { useRequireAuth } from '../hooks/useRequireAuth';
 import { markProductViewed } from '../redux/slices/productSlice';
 import { ActionButtons } from './ActionButtons';
 import { GradientPriceBadge } from './common/GradientPriceBadge';
@@ -105,8 +107,28 @@ export const ReelCard: React.FC<Props> = React.memo(
   }) => {
     const dispatch = useAppDispatch();
     const insets = useSafeAreaInsets();
-    const isAuthenticated = useAppSelector(state => state.auth.isAuthenticated);
-    const isGuest = useAppSelector(state => state.auth.isGuest);
+    const { requireAuth } = useRequireAuth();
+
+    const guardedOnLike = useCallback(
+      (id: string) => requireAuth('Please sign in to like this listing.', () => onLike(id)),
+      [onLike, requireAuth],
+    );
+    const guardedOnSave = useCallback(
+      (id: string) => requireAuth('Please sign in to save this listing.', () => onSave(id)),
+      [onSave, requireAuth],
+    );
+    const guardedOnComment = useCallback(
+      (p: Product) => requireAuth('Please sign in to comment.', () => onComment(p)),
+      [onComment, requireAuth],
+    );
+    const guardedOnShare = useCallback(
+      (p: Product) => requireAuth('Please sign in to share this listing.', () => onShare?.(p)),
+      [onShare, requireAuth],
+    );
+    const guardedOnOpenProfile = useCallback(
+      (id: string) => requireAuth('Please sign in to view this profile.', () => onOpenProfile(id)),
+      [onOpenProfile, requireAuth],
+    );
 
     // Meta chip row (year / mileage / regional specs / posted date) shown in place of the
     // raw location text — mirrors ProductHeaderCard's metaRow, built from the lighter fields
@@ -190,11 +212,10 @@ export const ReelCard: React.FC<Props> = React.memo(
     const hasVideo = product.videoUrl.trim().length > 0;
     const isSold = Boolean(product.isSold);
     const availabilityLabel = isSold ? 'Sold' : 'Available';
+    // Guests and authenticated users both get a view recorded at the watch threshold — the
+    // thunk itself picks the endpoint (video-view vs. plain view) based on auth state.
     const watchTrackingEnabled =
-      hasVideo &&
-      isAuthenticated &&
-      !isGuest &&
-      !shouldSkipProductView(product.id, product.isViewed);
+      hasVideo && !shouldSkipProductView(product.id, product.isViewed);
 
     const handleWatchThresholdReached = useCallback(() => {
       if (shouldSkipProductView(product.id, product.isViewed)) {
@@ -220,14 +241,14 @@ export const ReelCard: React.FC<Props> = React.memo(
     // re-renders (pause/like state, active index, etc.) instead of tearing them down and
     // reinstalling them, which is what was dropping taps intermittently on both platforms.
     const latestRef = useRef({
-      onLike,
+      onLike: guardedOnLike,
       onTogglePause,
       productId: product.id,
       liked: product.liked,
       isPaused: product.isPaused,
     });
     latestRef.current = {
-      onLike,
+      onLike: guardedOnLike,
       onTogglePause,
       productId: product.id,
       liked: product.liked,
@@ -262,8 +283,13 @@ export const ReelCard: React.FC<Props> = React.memo(
       // stops a rapid second/third double tap from re-dispatching the like request before
       // the optimistic Redux update has flowed back down as a new prop.
       if (!latestRef.current.liked) {
+        // `onLike` is guarded — for a guest/signed-out viewer it shows a sign-in prompt and
+        // returns false instead of liking. Bail out before flipping the ref or playing the
+        // heart animation, so a blocked tap doesn't visually claim it worked.
+        if (!latestRef.current.onLike(latestRef.current.productId)) {
+          return;
+        }
         latestRef.current.liked = true;
-        latestRef.current.onLike(latestRef.current.productId);
       }
 
       heartScale.value = 0.2;
@@ -377,18 +403,18 @@ export const ReelCard: React.FC<Props> = React.memo(
           isSaved={product.isSaved}
           avatar={product.seller?.avatar}
           ownerMode={ownerMode}
-          onLike={() => onLike(product.id)}
-          onSave={() => onSave(product.id)}
+          onLike={() => guardedOnLike(product.id)}
+          onSave={() => guardedOnSave(product.id)}
           onQuickView={() => onQuickView(product)}
-          onComment={() => onComment(product)}
-          onShare={onShare ? () => onShare(product) : undefined}
+          onComment={() => guardedOnComment(product)}
+          onShare={onShare ? () => guardedOnShare(product) : undefined}
           onOwnerMenu={
             ownerMode && onOwnerMenu ? () => onOwnerMenu(product) : undefined
           }
           onProfileView={() => {
             const sellerId = product.seller?.id;
             if (sellerId) {
-              onOpenProfile(sellerId);
+              guardedOnOpenProfile(sellerId);
             }
           }}
         />
@@ -417,7 +443,7 @@ export const ReelCard: React.FC<Props> = React.memo(
               </Pressable>
               <GradientPriceBadge
                 currency={product.currency}
-                price={product.price}
+                price={product.productPrice}
                 size="compact"
               />
             </View>
@@ -489,7 +515,7 @@ export const ReelCard: React.FC<Props> = React.memo(
           <View style={styles.badgeRow}>
             <View style={styles.priceBadge}>
               <Text style={styles.priceText}>
-                {product.currency} {product.price.toLocaleString()}
+                {product.currency} {product.productPrice.toLocaleString()}
               </Text>
             </View>
             <View style={styles.locationBadge}>
@@ -552,9 +578,8 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
   title: {
+    ...appFont('extrabold', 18),
     color: '#fff',
-    fontSize: 18,
-    fontWeight: '800',
   },
   description: { color: '#E2E8F0', marginTop: 6, fontSize: 14, flexShrink: 1 },
   badgeRow: {

@@ -25,8 +25,12 @@ import {
   PICK_DROP_FEE,
   PICK_DROP_TIME_SLOTS,
 } from '../../../constants/cartCheckoutConstants';
-import { PickDropInfo } from '../../../types/cartCheckout.types';
-import { formatCartDate } from '../../../utils/cartCheckoutUtils';
+import { DeliveryPriceCalculation, PickDropInfo } from '../../../types/cartCheckout.types';
+import {
+  formatCartDate,
+  parseLocalIsoDate,
+  toLocalIsoDate,
+} from '../../../utils/cartCheckoutUtils';
 import { resolveGoogleMapsProvider } from '../../../utils/mapProvider';
 import { getMapsNativeModule, MapsNativeModule } from '../../../utils/mapsNativeModule';
 import { PlaceSuggestion, resolvePlaceSelection, searchPlaces } from '../../../utils/placesSearch';
@@ -47,6 +51,16 @@ const SEARCH_MIN_LENGTH = 3;
 const SEARCH_DEBOUNCE_MS = 350;
 const RECALC_DEBOUNCE_MS = 450;
 
+/** Pick & Drop can only be booked from tomorrow onwards — today isn't selectable. Mirrors
+ * web's `tomorrowIso` in CartCheckoutPage.jsx's PickDropModal. */
+const getMinPickDropDate = (): Date => new Date(Date.now() + 86400000);
+
+const isSameOrAfterDay = (date: Date, minDate: Date): boolean => {
+  const dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const minDayStart = new Date(minDate.getFullYear(), minDate.getMonth(), minDate.getDate());
+  return dayStart.getTime() >= minDayStart.getTime();
+};
+
 export const PickDropModal: React.FC<Props> = ({
   visible,
   fixCost = PICK_DROP_FEE,
@@ -59,7 +73,7 @@ export const PickDropModal: React.FC<Props> = ({
   const insets = useSafeAreaInsets();
   const mapsModule = getMapsNativeModule();
 
-  const [date, setDate] = useState(new Date());
+  const [date, setDate] = useState(getMinPickDropDate);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [timeSlot, setTimeSlot] = useState<string>(PICK_DROP_TIME_SLOTS[0]);
   // const [showTimePicker, setShowTimePicker] = useState(false); // Select Time UI hidden
@@ -80,6 +94,11 @@ export const PickDropModal: React.FC<Props> = ({
   const [deliveryCost, setDeliveryCost] = useState(deliveryCostProp);
   const [isPricing, setIsPricing] = useState(false);
   const [priceError, setPriceError] = useState<string | null>(null);
+  // Backend quote for the current pin + date (web: `quote`). Sent back at
+  // checkout so a changed courier price is caught before payment.
+  const [quote, setQuote] = useState<DeliveryPriceCalculation | null>(null);
+  const [placeId, setPlaceId] = useState<string | undefined>(undefined);
+  const isCourier = quote?.provider === 'LALAMOVE';
 
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recalcDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -88,6 +107,17 @@ export const PickDropModal: React.FC<Props> = ({
   const searchRequestIdRef = useRef(0);
   const priceRequestIdRef = useRef(0);
   const mapRef = useRef<InstanceType<MapsNativeModule['default']> | null>(null);
+  // The courier's scheduled price depends on the Pick & Drop date, so every
+  // quote carries the current date; a date change re-quotes the last pin.
+  const pickupDateRef = useRef(toLocalIsoDate(date));
+  pickupDateRef.current = toLocalIsoDate(date);
+  const lastPriceParamsRef = useRef<{
+    latitude: number;
+    longitude: number;
+    address: string;
+    nextPlaceId?: string;
+  } | null>(null);
+  const lastQuotedDateRef = useRef<string | null>(null);
 
   const calculatePrice = useCallback(
     async (params: { latitude: number; longitude: number; address: string; nextPlaceId?: string }) => {
@@ -95,6 +125,10 @@ export const PickDropModal: React.FC<Props> = ({
         return;
       }
       const requestId = ++priceRequestIdRef.current;
+      const pickupDate = pickupDateRef.current;
+      lastPriceParamsRef.current = params;
+      lastQuotedDateRef.current = pickupDate;
+      setPlaceId(params.nextPlaceId);
       setIsPricing(true);
       setPriceError(null);
 
@@ -105,10 +139,12 @@ export const PickDropModal: React.FC<Props> = ({
           dropLongitude: params.longitude,
           dropAddress: params.address,
           placeId: params.nextPlaceId,
+          pickupDate,
         });
         if (requestId !== priceRequestIdRef.current) {
           return;
         }
+        setQuote(result);
         setZoneName(result.zone?.name ?? '');
         setZoneCode(result.zone?.code ?? '');
         setDistanceKm(
@@ -119,6 +155,8 @@ export const PickDropModal: React.FC<Props> = ({
         if (requestId !== priceRequestIdRef.current) {
           return;
         }
+        // No price for this pin/date — nothing can be booked until it is re-quoted.
+        setQuote(null);
         setPriceError(
           error instanceof Error ? error.message : 'Unable to calculate delivery price.',
         );
@@ -140,7 +178,12 @@ export const PickDropModal: React.FC<Props> = ({
     let nextAddr1 = '';
 
     if (initialValue) {
-      setDate(new Date(initialValue.date));
+      // A previously-confirmed date can fall behind "tomorrow" simply by the clock ticking
+      // over midnight while this draft sat in state — clamp forward rather than reopening
+      // the modal on an now-invalid date.
+      const savedDate = parseLocalIsoDate(initialValue.date);
+      const minDate = getMinPickDropDate();
+      setDate(isSameOrAfterDay(savedDate, minDate) ? savedDate : minDate);
       setTimeSlot(initialValue.timeSlot);
       nextAddr1 = initialValue.addr1;
       setAddr1(nextAddr1);
@@ -151,8 +194,10 @@ export const PickDropModal: React.FC<Props> = ({
       setZoneCode(initialValue.zoneCode ?? '');
       setDistanceKm(initialValue.distanceKm ?? null);
       setDeliveryCost(initialValue.deliveryCost ?? deliveryCostProp);
+      setQuote(initialValue.delivery ?? null);
+      setPlaceId(initialValue.placeId);
     } else {
-      setDate(new Date());
+      setDate(getMinPickDropDate());
       setTimeSlot(PICK_DROP_TIME_SLOTS[0]);
       setAddr1('');
       setAddr2('');
@@ -161,7 +206,11 @@ export const PickDropModal: React.FC<Props> = ({
       setZoneCode('');
       setDistanceKm(null);
       setDeliveryCost(deliveryCostProp);
+      setQuote(null);
+      setPlaceId(undefined);
     }
+    lastPriceParamsRef.current = null;
+    lastQuotedDateRef.current = null;
     setSearchQuery('');
     setSuggestions([]);
     setPriceError(null);
@@ -185,7 +234,7 @@ export const PickDropModal: React.FC<Props> = ({
           latitude: nextMarker.latitude,
           longitude: nextMarker.longitude,
           address,
-          nextPlaceId: undefined,
+          nextPlaceId: initialValue?.placeId,
         });
       }
     };
@@ -223,6 +272,20 @@ export const PickDropModal: React.FC<Props> = ({
     }
     setDate(selected);
   }, []);
+
+  // Re-quote the current pin when the Pick & Drop date changes (web re-runs its
+  // quote effect on `date`). Skips dates already quoted, e.g. right after open.
+  const pickupDateKey = toLocalIsoDate(date);
+  useEffect(() => {
+    if (!visible) {
+      return;
+    }
+    const params = lastPriceParamsRef.current;
+    if (!params || lastQuotedDateRef.current === pickupDateKey) {
+      return;
+    }
+    void calculatePrice(params);
+  }, [calculatePrice, pickupDateKey, visible]);
 
   const scheduleRecalculate = useCallback(
     (latitude: number, longitude: number) => {
@@ -369,13 +432,31 @@ export const PickDropModal: React.FC<Props> = ({
   );
 
   const confirm = useCallback(() => {
+    // Defensive re-check alongside the date picker's own `minimumDate` — mirrors web's
+    // explicit `if (date < tomorrowIso)` guard in CartCheckoutPage.jsx rather than trusting
+    // the picker UI alone to have enforced it (e.g. a stale `initialValue` re-applied, or the
+    // device clock rolling over while this sheet was open).
+    if (!isSameOrAfterDay(date, getMinPickDropDate())) {
+      Alert.alert('Invalid date', 'Please select a date from tomorrow onwards.');
+      return;
+    }
     if (!addr1.trim()) {
       Alert.alert('Address required', 'Enter building or street name.');
       return;
     }
+    if (isPricing) {
+      Alert.alert('Pick & Drop Service', 'Please wait — calculating the delivery price.');
+      return;
+    }
+    // Web refuses to confirm without a backend quote: the courier price is
+    // never assumed on the device.
+    if (productId && !quote) {
+      Alert.alert('Pick & Drop Service', priceError || 'Pick a drop location we deliver to.');
+      return;
+    }
     const address = [addr1.trim(), addr2.trim()].filter(Boolean).join(', ');
     onConfirm({
-      date: date.toISOString().slice(0, 10),
+      date: toLocalIsoDate(date),
       timeSlot,
       address,
       addr1: addr1.trim(),
@@ -388,6 +469,9 @@ export const PickDropModal: React.FC<Props> = ({
       zoneName: zoneName || undefined,
       zoneCode: zoneCode || undefined,
       distanceKm: distanceKm ?? undefined,
+      placeId,
+      provider: quote?.provider,
+      delivery: quote,
     });
   }, [
     addr1,
@@ -396,9 +480,14 @@ export const PickDropModal: React.FC<Props> = ({
     deliveryCost,
     distanceKm,
     fixCost,
+    isPricing,
     marker.latitude,
     marker.longitude,
     onConfirm,
+    placeId,
+    priceError,
+    productId,
+    quote,
     timeSlot,
     total,
     zoneCode,
@@ -419,7 +508,7 @@ export const PickDropModal: React.FC<Props> = ({
           <Pressable onPress={onClose} hitSlop={12}>
             <Icon name="chevron-left" size={28} color={CART_COLORS.text} />
           </Pressable>
-          <Text style={styles.headerTitle}>Opt for Preelly Pay</Text>
+          <Text style={styles.headerTitle}>Opt For Pick & Drop Service</Text>
           <Pressable hitSlop={12}>
             <Icon name="help-circle-outline" size={22} color={CART_COLORS.text} />
           </Pressable>
@@ -438,10 +527,14 @@ export const PickDropModal: React.FC<Props> = ({
           <Text style={styles.fieldLabel}>Select Date*</Text>
           <Pressable style={styles.fieldBox} onPress={() => setShowDatePicker(true)}>
             <View style={styles.fieldRow}>
-              <Text style={styles.fieldText}>{formatCartDate(date.toISOString())}</Text>
+              <Text style={styles.fieldText}>{formatCartDate(toLocalIsoDate(date))}</Text>
               <Icon name="calendar" size={20} color={CART_COLORS.text} />
             </View>
           </Pressable>
+          <Text style={styles.courierNote}>
+            After payment we book a courier from our delivery partner (Lalamove) to collect the
+            item from the seller on this date. You can track the driver from your order.
+          </Text>
 
           {/* Select Time field hidden — not a required field. timeSlot still defaults to
               PICK_DROP_TIME_SLOTS[0] and is included in the confirmed PickDropInfo payload,
@@ -623,7 +716,8 @@ export const PickDropModal: React.FC<Props> = ({
                   <>
                     <Icon name="map-marker-radius-outline" size={16} color={CART_COLORS.primary} />
                     <Text style={styles.metaText}>
-                      Zone: <Text style={styles.metaValue}>{zoneName}</Text>
+                      {isCourier ? 'Courier' : 'Zone'}:{' '}
+                      <Text style={styles.metaValue}>{zoneName}</Text>
                     </Text>
                     {typeof distanceKm === 'number' ? (
                       <Text style={styles.metaText}>
@@ -680,12 +774,25 @@ export const PickDropModal: React.FC<Props> = ({
         </ScrollView>
 
         <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+          {/* Why Confirm is disabled — e.g. the seller never placed the listing's
+              pickup pin (PICKUP_LOCATION_UNCONFIRMED), so no courier can be priced. */}
+          {!isPricing && priceError ? (
+            <View style={styles.footerError}>
+              <Icon name="alert-circle-outline" size={18} color="#B91C1C" />
+              <Text style={styles.footerErrorText}>{priceError}</Text>
+            </View>
+          ) : null}
           <Pressable
-            style={[styles.confirmBtn, isPricing && styles.confirmBtnDisabled]}
+            style={[
+              styles.confirmBtn,
+              (isPricing || (Boolean(productId) && !quote)) && styles.confirmBtnDisabled,
+            ]}
             onPress={confirm}
-            disabled={isPricing}
+            disabled={isPricing || (Boolean(productId) && !quote)}
           >
-            <Text style={styles.confirmText}>Confirm</Text>
+            <Text style={styles.confirmText}>
+              {isPricing ? 'Calculating delivery price…' : 'Confirm'}
+            </Text>
           </Pressable>
         </View>
       </View>
@@ -703,7 +810,7 @@ export const PickDropModal: React.FC<Props> = ({
               value={date}
               mode="date"
               display="spinner"
-              minimumDate={new Date()}
+              minimumDate={getMinPickDropDate()}
               onChange={onDateChange}
             />
           </View>
@@ -714,7 +821,7 @@ export const PickDropModal: React.FC<Props> = ({
           value={date}
           mode="date"
           display="default"
-          minimumDate={new Date()}
+          minimumDate={getMinPickDropDate()}
           onChange={onDateChange}
         />
       ) : null}
@@ -724,6 +831,23 @@ export const PickDropModal: React.FC<Props> = ({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#FFF' },
+  footerError: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    marginBottom: 10,
+    borderRadius: 10,
+    backgroundColor: '#FEF2F2',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  footerErrorText: { flex: 1, fontSize: 13, lineHeight: 18, color: '#B91C1C' },
+  courierNote: {
+    marginTop: 8,
+    fontSize: 12,
+    lineHeight: 17,
+    color: CART_COLORS.muted,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

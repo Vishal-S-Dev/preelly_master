@@ -8,6 +8,9 @@ export interface ArchivedListingDTO {
   _id: string;
   title?: string;
   price?: number;
+  /** The listing's real price field — `GET /api/user/listings` selects this alongside the
+   * legacy `price` so the card can show the real amount (mirrors `api/routes/user.js`). */
+  productPrice?: number;
   currency?: string;
   status?: string;
   moderationStatus?: string;

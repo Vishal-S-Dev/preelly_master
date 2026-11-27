@@ -120,7 +120,7 @@ export const EditProductScreen: React.FC<Props> = ({ navigation, route }) => {
     return {
       title: detail.product.title,
       description: detail.description,
-      price: detail.product.price,
+      price: detail.product.productPrice,
       currency: detail.product.currency,
       contactPhone: detail.contactPhone,
       locationAddress: detail.locationAddress,

@@ -70,22 +70,28 @@ export const getCurrentGpsCoordinates = (): Promise<GpsCoordinates> => {
     );
   }
 
-  return new Promise((resolve, reject) => {
-    Geolocation.getCurrentPosition(
-      position => {
-        resolve({
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-        });
-      },
-      error => {
-        reject(mapGeolocationError(error));
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 15000,
-        maximumAge: 5000,
-      },
-    );
+  const read = (enableHighAccuracy: boolean, timeout: number, maximumAge: number) =>
+    new Promise<GpsCoordinates>((resolve, reject) => {
+      Geolocation.getCurrentPosition(
+        position => {
+          resolve({
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+          });
+        },
+        error => {
+          reject(mapGeolocationError(error));
+        },
+        { enableHighAccuracy, timeout, maximumAge },
+      );
+    });
+
+  // A GPS fix often times out indoors; fall back to network / Wi-Fi location
+  // (and a recent cached fix) so the listing still gets the user's position.
+  return read(true, 10000, 5000).catch(error => {
+    if (error instanceof LocationServiceError && error.code === 'PERMISSION_DENIED') {
+      throw error;
+    }
+    return read(false, 10000, 60000);
   });
 };

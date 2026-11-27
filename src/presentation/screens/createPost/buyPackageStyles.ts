@@ -218,9 +218,16 @@ export const buyPackageStyles = StyleSheet.create({
   planWeekSelected: {
     color: 'rgba(255,255,255,0.9)',
   },
+  planCurrency: {
+    ...fontText.medium12,
+    fontSize: 10,
+    color: BUY_PKG_COLORS.priceBlue,
+    textAlign: 'center',
+  },
   planAmount: {
     ...fontText.bold13,
-    fontSize: 12,
+    fontSize: 14,
+    alignSelf: 'stretch',
     color: BUY_PKG_COLORS.priceBlue,
     textAlign: 'center',
   },

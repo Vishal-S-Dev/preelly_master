@@ -10,16 +10,12 @@ import {
   SEARCH_PAGE_LIMIT,
   SearchSortOption,
 } from '../types/searchFilter.types';
+import { resolveListingPriceAmount } from '../utils/listingPrice';
 
 const mapProductDtoToListing = (dto: ProductDTO): SearchListingItem => {
   const id = dto._id ?? dto.id ?? '';
   const imagePath = dto.images?.[0] ?? '';
-  const price =
-    typeof dto.productPriceValue === 'number'
-      ? dto.productPriceValue
-      : typeof dto.price === 'number'
-        ? dto.price
-        : 0;
+  const price = resolveListingPriceAmount(dto) ?? 0;
 
   return {
     id,

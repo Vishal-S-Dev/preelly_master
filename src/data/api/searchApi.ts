@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import { API_ENDPOINTS } from '../../constants/appConstants';
-import { PopularSearchesData } from '../../types/search.types';
+import { PopularSearchesData, SearchUserResult } from '../../types/search.types';
+import { getDisplayAvatarUri } from '../../utils/mediaUrl';
 import { httpClient } from './httpClient';
 
 interface ApiEnvelope<T> {
@@ -36,5 +37,31 @@ export const SearchApi = {
       },
     );
     return data.data?.suggestions ?? [];
+  },
+
+  /**
+   * People matching a search keyword — same `GET /api/v1/web/search?type=agents` call web's
+   * SearchResultsPage makes to populate its "Agents" section above the product grid.
+   * `recordHistory: false` mirrors web (this is a results-page side query, not the user's
+   * primary recorded search).
+   */
+  async searchUsers(keyword: string, limit = 10): Promise<SearchUserResult[]> {
+    const trimmed = keyword.trim();
+    if (!trimmed) {
+      return [];
+    }
+    const { data } = await httpClient.get<
+      ApiEnvelope<{ results?: { agents?: Array<{ _id: string; name?: string; avatar?: string; isVerified?: boolean }> } }>
+    >(API_ENDPOINTS.SEARCH, {
+      params: { keyword: trimmed, type: 'agents', limit, recordHistory: false },
+      headers: searchHeaders,
+    });
+    const agents = data.data?.results?.agents ?? [];
+    return agents.map(agent => ({
+      id: agent._id,
+      name: agent.name?.trim() || 'User',
+      avatarUrl: getDisplayAvatarUri(agent.avatar, agent.name),
+      isVerified: Boolean(agent.isVerified),
+    }));
   },
 };

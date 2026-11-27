@@ -1,6 +1,7 @@
 import { Product } from '../../domain/models/Product';
 import { ProductApi } from '../api/ProductApi';
 import { ProductDTO } from '../dto/ProductDTO';
+import { resolveListingPriceAmount } from '../../utils/listingPrice';
 
 export const mapProductDtoToProduct = (item: ProductDTO): Product => {
   const id = item._id ?? item.id ?? `product_${Date.now()}`;
@@ -9,18 +10,20 @@ export const mapProductDtoToProduct = (item: ProductDTO): Product => {
   const imageUrl = images[0] ?? '';
   const videoUrl = item.video ? ProductApi.withBase(item.video) : '';
   const seller = item.seller;
+  const price = resolveListingPriceAmount(item) ?? 0;
 
   return {
     id,
     title: item.title ?? item.name ?? 'Untitled Product',
     description: item.description ?? '',
-    price: typeof item.price === 'number' ? item.price : 0,
+    productPrice: price,
     currency: item.currency ?? 'AED',
     videoUrl,
     imageUrl,
     images: images.length > 0 ? images : undefined,
     location: item.location ?? 'Unknown',
-    likesCount: item.likes?.length ?? 0,
+    likesCount: item.likesCount ?? item.likes?.length ?? 0,
+    commentCount: item.commentCount ?? 0,
     views: item.views ?? 0,
     isSaved: Boolean(item.saved),
     isViewed: Boolean(item.isViewed ?? item.viewed),

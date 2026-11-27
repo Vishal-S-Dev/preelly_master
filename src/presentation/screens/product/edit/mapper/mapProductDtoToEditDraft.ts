@@ -11,6 +11,7 @@ import {
   normalizeEditFieldKey,
 } from '../utils/propertyEditFieldMapping';
 import { resolveProductDtoVideoUrl } from '../utils/editProductVideoUtils';
+import { extractProductLocationCoordinates } from '../../../../../utils/resolveLocationCoordinates';
 
 const normalizeRemotePath = (path: string): string => {
   const trimmed = path.trim();
@@ -200,8 +201,14 @@ export const mapProductDtoToEditDraft = (dto: ProductDTO): EditProductDraft => {
     insuredInUae: dto.carOverview?.isInsured ?? dynamicFields.isInsured ?? '',
     locateYourItem: dto.locateYourItem ?? dto.area ?? '',
     locationAddress: dto.buildingStreetName ?? dto.location ?? '',
-    locationLatitude: 24.4539,
-    locationLongitude: 54.3773,
+    // Start from the listing's saved pin (the Pick & Drop pickup point); the
+    // app default is used only when the listing has none.
+    locationLatitude:
+      extractProductLocationCoordinates(dto as unknown as Record<string, unknown>).latitude ??
+      24.4539,
+    locationLongitude:
+      extractProductLocationCoordinates(dto as unknown as Record<string, unknown>).longitude ??
+      54.3773,
     remoteVideoUrl: resolveProductDtoVideoUrl(dto),
     video: null,
   };

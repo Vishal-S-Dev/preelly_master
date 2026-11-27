@@ -4,6 +4,8 @@ export interface ReverseGeocodeResult {
   formattedAddress: string;
   locateLabel: string;
   buildingStreet: string;
+  /** City / town (falls back to state, e.g. "Abu Dhabi", "Dubai", "Nashik"). */
+  city: string;
 }
 
 const NOMINATIM_REVERSE_URL = 'https://nominatim.openstreetmap.org/reverse';
@@ -87,8 +89,14 @@ export const reverseGeocode = async (
       return null;
     }
 
+    const city =
+      [address.city, address.town, address.village, address.state]
+        .map(part => part?.trim())
+        .find(Boolean) ?? '';
+
     return {
       formattedAddress,
+      city,
       locateLabel: locateLabel || formattedAddress,
       buildingStreet: buildingStreet || formattedAddress,
     };

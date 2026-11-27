@@ -1,5 +1,7 @@
 import React, { useCallback, useMemo } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Alert, Pressable, Text, View } from 'react-native';
+import { isPinPlaced } from '../../../utils/mapRegionUtils';
+import { isMapsNativeModuleAvailable } from '../../../utils/mapsNativeModule';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { FormField } from '../../../types/dynamicForm.types';
 import { CreatePostStackParamList } from '../../../types/createPost.types';
@@ -51,10 +53,42 @@ export const AdvancedDetailsFormScreen: React.FC<Props> = ({ navigation }) => {
   const buildingField = useMemo(() => findBuildingStreetField(stepFields), [stepFields]);
   const mapInsertIndex = useMemo(() => getLocationMapInsertIndex(stepFields), [stepFields]);
   const hasLocationFormFields = Boolean(locateField || buildingField);
+  // The listing's own "Location" / "City" text field — filled from the user's GPS city.
+  const cityField = useMemo(
+    () =>
+      stepFields.find(field => {
+        const title = field.fieldTitle.replace(/\*+/g, '').trim().toLowerCase();
+        const name = field.fieldName.replace(/[^a-z0-9]/gi, '').toLowerCase();
+        return (
+          field.fieldType === 'Text' &&
+          (['location', 'city', 'itemlocation'].includes(name) ||
+            ['location', 'city', 'item location'].includes(title))
+        );
+      }),
+    [stepFields],
+  );
+  const onCityChange = useCallback(
+    (city: string) => {
+      if (cityField) {
+        handleFieldChange(cityField.fieldName, city);
+      }
+    },
+    [cityField, handleFieldChange],
+  );
 
   const onNext = useCallback(() => {
+    // The map pin is the courier pickup point for Pick & Drop (Lalamove): it must
+    // be placed by the seller, never left on the default start — same check as
+    // web PostAdPage (the API refuses Pick & Drop for an unplaced pin).
+    if (isMapsNativeModuleAvailable() && !isPinPlaced(locationLatitude, locationLongitude)) {
+      Alert.alert(
+        'Place the map pin',
+        "Please place the map pin on your item's exact location. This is where a courier collects it for Pick & Drop.",
+      );
+      return;
+    }
     navigation.navigate('CreatePostPreviewStep');
-  }, [navigation]);
+  }, [locationLatitude, locationLongitude, navigation]);
 
   const syncLocateYourItem = useCallback(
     (value: string) => {
@@ -150,6 +184,7 @@ export const AdvancedDetailsFormScreen: React.FC<Props> = ({ navigation }) => {
         onLocateYourItemChange={syncLocateYourItem}
         onAddressChange={syncBuildingStreet}
         onCoordinateChange={setLocationCoordinates}
+        onCityChange={onCityChange}
         styles={styles}
         showAddressFields={!hasLocationFormFields}
         showTip={!hasLocationFormFields}
@@ -165,6 +200,7 @@ export const AdvancedDetailsFormScreen: React.FC<Props> = ({ navigation }) => {
       styles,
       syncBuildingStreet,
       syncLocateYourItem,
+      onCityChange,
     ],
   );
 

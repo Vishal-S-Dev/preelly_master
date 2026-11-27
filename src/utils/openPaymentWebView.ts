@@ -25,6 +25,7 @@ export function openPaymentWebView(
     closeCreatePost?: boolean;
     paymentFlow?: PaymentWebViewParams['paymentFlow'];
     productId?: string;
+    warehouseBookingId?: string;
   },
 ): void {
   if (!params.session?.paymentUrl || !params.session?.orderId) {
@@ -36,6 +37,7 @@ export function openPaymentWebView(
     closeCreatePost: params.closeCreatePost ?? false,
     ...(params.paymentFlow ? { paymentFlow: params.paymentFlow } : {}),
     ...(params.productId ? { productId: params.productId } : {}),
+    ...(params.warehouseBookingId ? { warehouseBookingId: params.warehouseBookingId } : {}),
   };
 
   if (navigateRoot('PaymentWebView', screenParams)) {

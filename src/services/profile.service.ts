@@ -6,6 +6,7 @@ import { Product } from '../domain/models/Product';
 import { UserApi } from '../data/api/UserApi';
 import { httpClient } from '../data/api/httpClient';
 import { getDisplayAvatarUri } from '../utils/mediaUrl';
+import { resolveListingPriceAmount } from '../utils/listingPrice';
 import type { ProfileProductGridItem, UserConnectionListing } from '../types/profile.types';
 import type {
   UserConnectionDTO,
@@ -48,7 +49,7 @@ const mapProductToGrid = (dto: ProductDTO, seed: number): ProfileProductGridItem
   return {
     id,
     title: dto.title ?? dto.name ?? 'Listing',
-    price: dto.price ?? 0,
+    price: resolveListingPriceAmount(dto) ?? 0,
     currency: dto.currency ?? 'AED',
     imageUrl: resolveListingImage(dto, seed),
     isSold: dto.isSold,

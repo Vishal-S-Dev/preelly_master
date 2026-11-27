@@ -53,16 +53,19 @@ import { ChatMessageDTO } from '../../../data/dto/ChatDTO';
 import { RootStackParamList } from '../../navigation/types';
 import { QUICK_REPLIES, REEL_DM_QUICK_REPLIES, THREAD_UI } from './chatThreadStyles';
 import {
+  formatAccessibleTimestamp,
   formatCallDuration,
   formatMessageTime,
   groupMessages,
   MessageGroup,
+  parseMessageTimestamp,
 } from './chatThreadUtils';
 import { ProductApi } from '../../../data/api/ProductApi';
 import { ProductDTO } from '../../../data/dto/ProductDTO';
 import { CartApi } from '../../../data/api/CartApi';
 import { CheckoutServiceApi } from '../../../data/api/CheckoutServiceApi';
 import { MakeOfferSheet, ProductOfferPreview } from '../../components/chat/OfferBottomSheet';
+import { ProductHoldModal } from '../../components/chat/ProductHoldModal';
 import {
   IncomingOfferBubble,
   OfferAcceptedBubble,
@@ -80,6 +83,7 @@ import {
   buildPreellyRequestText,
   computeLockedOfferIds,
   computePreellyStatusById,
+  hasActiveAcceptedOffer,
   isPreellyApprove,
   isPreellyRequest,
   isPreellyResponse,
@@ -202,8 +206,53 @@ const MessageBubble: React.FC<{
   );
 };
 
+/**
+ * Small per-message clock time (e.g. "4:15 PM") shown under every bubble, tucked under that
+ * bubble's own side (left under an incoming bubble, right under an outgoing one) rather than
+ * centered across the row — alongside, not instead of, the group separator above each run of
+ * messages. Matches web's chat thread, which shows both a group/date header and a per-message
+ * time + read receipt.
+ *
+ * For the viewer's own (`isSelf`) messages, adds a WhatsApp/web-style read-receipt tick reusing
+ * `ChatMessage.read` (already on the model, just never rendered anywhere before this) — a
+ * single muted check once sent, a double blue check once the recipient has read it. Never
+ * shown on the other party's messages (there's nothing to report back to them).
+ *
+ * The screen-reader label carries the fuller date context (e.g. "Today at 10:42 AM") plus the
+ * read state, on the same node rather than a separate invisible one. Gracefully renders
+ * nothing for a message with no parseable `createdAt` (an optimistic message that hasn't
+ * round-tripped yet, or a malformed server value) rather than exposing an "Invalid Date"
+ * string.
+ */
+const renderMessageTime = (message: ChatMessage, isSelf: boolean) => {
+  const ms = parseMessageTimestamp(message.createdAt);
+  if (ms === null) {
+    return null;
+  }
+  const timeLabel = formatAccessibleTimestamp(ms);
+  const a11yLabel = isSelf ? `${timeLabel}, ${message.read ? 'read' : 'sent'}` : timeLabel;
+  return (
+    <View
+      style={[styles.msgTimeRow, isSelf ? styles.msgTimeRowSelf : styles.msgTimeRowOther]}
+      accessibilityLabel={a11yLabel}
+    >
+      {isSelf ? (
+        // NOTE: `Feather` here is this file's existing (if confusingly named) import of
+        // MaterialCommunityIcons — matched to stay consistent with every other icon usage
+        // in this screen rather than adding a second icon import for one glyph.
+        <Feather
+          name={message.read ? 'check-all' : 'check'}
+          size={13}
+          color={message.read ? THREAD_UI.verifiedBlue : THREAD_UI.timestamp}
+        />
+      ) : null}
+      <Text style={styles.msgTime}>{formatMessageTime(ms)}</Text>
+    </View>
+  );
+};
+
 export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
-  const { threadId } = route.params;
+  const { threadId, openedAsDirectMessage } = route.params;
   const insets = useSafeAreaInsets();
   const dispatch = useAppDispatch();
   const user = useAppSelector(s => s.auth.user);
@@ -228,6 +277,8 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
   // Offer sheets
   const [makeOfferOpen, setMakeOfferOpen] = useState(false);
   const [offerActionBusy, setOfferActionBusy] = useState(false);
+  const [holdModalVisible, setHoldModalVisible] = useState(false);
+  const [holdModalMessage, setHoldModalMessage] = useState<string | undefined>(undefined);
 
   // Max offer validation (derived from the listing price).
   const [maxOfferAmount, setMaxOfferAmount] = useState<number | null>(null);
@@ -301,7 +352,17 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
     [listingProduct],
   );
 
+  // Despite the name (kept to avoid touching every one of its many consumers below), this
+  // now covers *any* thread that should present as a plain one-on-one conversation rather
+  // than a product chat — a genuine reel-share DM, or one opened via `openedAsDirectMessage`
+  // (e.g. "Message" from a user's profile, per `useProductChatInit`). Both cases are
+  // technically backed by a product-linked thread (the backend has no product-less chat
+  // creation), so this is what actually hides the pinned product banner, disables the
+  // buyer/seller offer flow, etc. — same suppression either way.
   const isReelShareDm = useMemo(() => {
+    if (openedAsDirectMessage) {
+      return true;
+    }
     if (!thread || thread.kind !== 'product') {
       return false;
     }
@@ -311,7 +372,7 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
     return messages.some(
       m => m.type !== 'call' && messageUsesReelLink(m.text, thread.productId),
     );
-  }, [listingOwnerId, messages, thread]);
+  }, [listingOwnerId, messages, openedAsDirectMessage, thread]);
 
   const isBuyer = Boolean(
     thread &&
@@ -319,6 +380,28 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
       thread.viewerRole === 'buyer' &&
       thread.productId &&
       !isReelShareDm,
+  );
+
+  const isSeller = Boolean(
+    thread &&
+      thread.kind === 'product' &&
+      thread.viewerRole === 'seller' &&
+      thread.productId &&
+      !isReelShareDm,
+  );
+
+  // The reserved copy is addressed to a buyer ("The seller is currently…"), so the
+  // seller never sees the modal — the hold is their own accepted deal.
+  const notifyHold = useCallback(
+    (message?: string) => {
+      if (isSeller) {
+        Alert.alert('On hold', 'This listing is reserved for the buyer whose offer was accepted.');
+        return;
+      }
+      setHoldModalMessage(message);
+      setHoldModalVisible(true);
+    },
+    [isSeller],
   );
 
   const quickReplies = isReelShareDm ? REEL_DM_QUICK_REPLIES : QUICK_REPLIES;
@@ -632,19 +715,54 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
         try {
           await CartApi.addFromOffer(threadId, amount);
           await refreshCartCount();
-        } catch {
-          Alert.alert('Cart', 'Could not add product to cart. Please try again.');
+        } catch (err) {
+          const onHold =
+            err && typeof err === 'object' && 'response' in err
+              ? Boolean(
+                  (err as { response?: { data?: { onHold?: boolean } } }).response?.data?.onHold,
+                )
+              : false;
+          if (onHold) {
+            notifyHold();
+          } else {
+            Alert.alert('Cart', 'Could not add product to cart. Please try again.');
+          }
         }
       } finally {
         setOfferActionBusy(false);
       }
     },
-    [refreshCartCount, sendMessageOrThrow, thread?.productId, threadId],
+    [notifyHold, refreshCartCount, sendMessageOrThrow, thread?.productId, threadId],
   );
 
   const rejectOffer = useCallback(async () => {
     await sendMessageOrThrow('❌ Offer rejected');
   }, [sendMessageOrThrow]);
+
+  const cancelOffer = useCallback(async () => {
+    if (!thread?.productId) {
+      throw new Error('Missing product for cancel');
+    }
+    setOfferActionBusy(true);
+    try {
+      await CartApi.cancelOffer(threadId);
+      await sendMessageOrThrow('❌ Offer cancelled by seller');
+      await refreshCartCount();
+    } catch (err) {
+      const forbidden =
+        err && typeof err === 'object' && 'response' in err
+          ? (err as { response?: { status?: number } }).response?.status === 403
+          : false;
+      Alert.alert(
+        'Cancel offer',
+        forbidden
+          ? 'Only the seller can cancel this offer.'
+          : 'Could not cancel this offer. Please try again.',
+      );
+    } finally {
+      setOfferActionBusy(false);
+    }
+  }, [refreshCartCount, sendMessageOrThrow, thread?.productId, threadId]);
 
   const counterOffer = useCallback(
     async (amount: number) => {
@@ -654,9 +772,25 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
   );
 
   const openMakeOfferSheet = useCallback(async () => {
+    // Buyer-only advisory pre-check (mirrors web's `holdBlocksViewer`/checkout-eligibility
+    // gate before showing the offer sheet) — server remains authoritative; this only avoids
+    // letting a buyer draft an offer on a listing already held for another buyer.
+    if (isBuyer && thread?.productId) {
+      try {
+        const eligibility = await ProductApi.getCheckoutEligibility(thread.productId);
+        if (!eligibility.allowed && eligibility.status === 'hold') {
+          notifyHold(eligibility.message ?? undefined);
+          return;
+        }
+      } catch (error) {
+        if (__DEV__) {
+          console.warn('[ChatThread] checkout-eligibility check failed', error);
+        }
+      }
+    }
     await resolveMaxOffer();
     setMakeOfferOpen(true);
-  }, [resolveMaxOffer]);
+  }, [isBuyer, notifyHold, resolveMaxOffer, thread?.productId]);
 
   const handleQuickReplyPress = useCallback(
     (qr: string) => {
@@ -671,6 +805,7 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
 
   const lockedOfferIds = useMemo(() => computeLockedOfferIds(messages), [messages]);
   const preellyStatusById = useMemo(() => computePreellyStatusById(messages), [messages]);
+  const activeAcceptedOffer = useMemo(() => hasActiveAcceptedOffer(messages), [messages]);
 
   // When the seller accepts an offer, refresh the buyer's cart badge.
   useEffect(() => {
@@ -777,7 +912,13 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
   const renderGroup = useCallback(
     ({ item }: { item: MessageGroup }) => (
       <View>
-        <Text style={styles.dayDivider}>{item.label}</Text>
+        {item.label ? (
+          <View style={styles.dayDividerRow}>
+            <Text style={styles.dayDividerPill} accessibilityRole="text">
+              {item.label}
+            </Text>
+          </View>
+        ) : null}
         {item.messages.map(m => {
           const isSelf = m.senderId === user?.id;
           const offer = parseOfferAmount(m.text);
@@ -791,7 +932,7 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
                     amountLabel={offer.value.toLocaleString('en-US')}
                     selfAvatar={selfAvatar}
                   />
-                  <Text style={styles.msgTime}>{formatMessageTime(m.createdAt)}</Text>
+                  {renderMessageTime(m, isSelf)}
                 </View>
               );
             }
@@ -807,7 +948,7 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
                   onReject={() => rejectOffer()}
                   onCounter={amt => counterOffer(amt)}
                 />
-                <Text style={styles.msgTime}>{formatMessageTime(m.createdAt)}</Text>
+                {renderMessageTime(m, isSelf)}
               </View>
             );
           }
@@ -822,8 +963,11 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
                   selfAvatar={selfAvatar}
                   showProceed={isBuyer && cartCount > 0}
                   onProceed={startCheckoutPayment}
+                  showCancel={isSeller && activeAcceptedOffer}
+                  onCancel={cancelOffer}
+                  cancelling={offerActionBusy}
                 />
-                <Text style={styles.msgTime}>{formatMessageTime(m.createdAt)}</Text>
+                {renderMessageTime(m, isSelf)}
               </View>
             );
           }
@@ -836,7 +980,7 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
                   otherAvatar={otherAvatar}
                   selfAvatar={selfAvatar}
                 />
-                <Text style={styles.msgTime}>{formatMessageTime(m.createdAt)}</Text>
+                {renderMessageTime(m, isSelf)}
               </View>
             );
           }
@@ -865,7 +1009,7 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
                   onNewCondition={() => setPreellyModalOpen(true)}
                   onProceedPlain={() => goToCart()}
                 />
-                <Text style={styles.msgTime}>{formatMessageTime(m.createdAt)}</Text>
+                {renderMessageTime(m, isSelf)}
               </View>
             );
           }
@@ -880,7 +1024,7 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
                   otherAvatar={otherAvatar}
                   selfAvatar={selfAvatar}
                 />
-                <Text style={styles.msgTime}>{formatMessageTime(m.createdAt)}</Text>
+                {renderMessageTime(m, isSelf)}
               </View>
             );
           }
@@ -896,7 +1040,7 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
                 selfName={user?.name ?? 'You'}
                 onPressAttachment={openAttachmentViewer}
               />
-              <Text style={styles.msgTime}>{formatMessageTime(m.createdAt)}</Text>
+              {renderMessageTime(m, isSelf)}
             </View>
           );
         })}
@@ -904,11 +1048,14 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
     ),
     [
       acceptOffer,
+      activeAcceptedOffer,
+      cancelOffer,
       cartCount,
       counterOffer,
       goToCart,
       handleApprovePreelly,
       isBuyer,
+      isSeller,
       lockedOfferIds,
       offerActionBusy,
       openAttachmentViewer,
@@ -1011,7 +1158,7 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
       <FlatList
         ref={listRef}
         data={grouped}
-        keyExtractor={g => g.label}
+        keyExtractor={g => g.key}
         renderItem={renderGroup}
         ListHeaderComponent={listHeader}
         contentContainerStyle={styles.listContent}
@@ -1098,6 +1245,12 @@ export const ChatThreadScreen: React.FC<Props> = ({ navigation, route }) => {
         onSendOffer={async amount => {
           await sendOfferMessage(amount);
         }}
+      />
+
+      <ProductHoldModal
+        visible={holdModalVisible}
+        message={holdModalMessage}
+        onClose={() => setHoldModalVisible(false)}
       />
 
       <PreellyPayModal
@@ -1207,11 +1360,31 @@ const styles = StyleSheet.create({
     marginTop: 40,
     fontSize: 14,
   },
-  dayDivider: {
-    textAlign: 'center',
-    fontSize: 12,
-    color: THREAD_UI.timestamp,
+  // WhatsApp-style date divider — a small rounded pill (not plain text) centered above each
+  // group, showing "Today"/"Yesterday"/weekday/date only (see `formatDayLabel`) since
+  // per-message time is already shown under every bubble.
+  dayDividerRow: {
+    alignItems: 'center',
     marginVertical: 16,
+  },
+  dayDividerPill: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: THREAD_UI.textSecondary,
+    backgroundColor: THREAD_UI.incomingBubble,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 12,
+    overflow: 'hidden',
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOpacity: 0.06,
+        shadowRadius: 2,
+        shadowOffset: { width: 0, height: 1 },
+      },
+      android: { elevation: 1 },
+    }),
   },
   msgBlock: {
     marginBottom: 14,
@@ -1273,12 +1446,21 @@ const styles = StyleSheet.create({
   callMissed: {
     color: '#EF4444',
   },
+  // Small, muted per-message clock time + read receipt (see `renderMessageTime`) — shown
+  // under every bubble, tucked under that bubble's own side rather than centered across the
+  // row, alongside the group separator (`dayDivider`) above each run. Matches web's chat
+  // thread.
+  msgTimeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+  },
+  msgTimeRowSelf: { alignSelf: 'flex-end', paddingRight: 40 },
+  msgTimeRowOther: { alignSelf: 'flex-start', paddingLeft: 40 },
   msgTime: {
     fontSize: 11,
     color: THREAD_UI.timestamp,
-    marginTop: 6,
-    textAlign: 'center',
-    alignSelf: 'center',
   },
   listingBubble: {
     borderRadius: 16,

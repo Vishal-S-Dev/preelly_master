@@ -20,7 +20,10 @@ export interface Product {
   id: string;
   title: string;
   description: string;
-  price: number;
+  /** The listing's price — the single canonical field (mirrors the backend's own
+   * `productPrice`, the field the post-ad flow writes; the legacy `price` field some older
+   * records/DTOs carry is only ever a mapper-level fallback, never a `Product` field). */
+  productPrice: number;
   currency: string;
   videoUrl: string;
   imageUrl: string;

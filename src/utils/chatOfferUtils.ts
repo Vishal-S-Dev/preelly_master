@@ -6,6 +6,7 @@
 export const OFFER_RE = /^💰\s*Offer:\s*AED\s*([\d,.]+)/i;
 export const ACCEPT_RE = /^✅\s*Offer accepted(?:\s+for\s+AED\s*([\d,.]+))?/i;
 export const REJECT_RE = /^❌\s*Offer rejected/i;
+export const CANCEL_RE = /^❌\s*Offer cancelled/i;
 
 export const PREELLY_REQ_RE = /^🔍\s*Preelly Inspection Conditions/i;
 export const PREELLY_APPROVE_RE = /^✅\s*Preelly Inspection Approved/i;
@@ -53,8 +54,17 @@ export function isRejectMessage(text?: string | null): boolean {
   return REJECT_RE.test(String(text ?? '').trim());
 }
 
+export function isOfferCancelledMessage(text?: string | null): boolean {
+  return CANCEL_RE.test(String(text ?? '').trim());
+}
+
 export function isOfferAction(text?: string | null): boolean {
-  return Boolean(parseOfferAmount(text)) || isAcceptMessage(text) || isRejectMessage(text);
+  return (
+    Boolean(parseOfferAmount(text)) ||
+    isAcceptMessage(text) ||
+    isRejectMessage(text) ||
+    isOfferCancelledMessage(text)
+  );
 }
 
 export function isPreellyRequest(text?: string | null): boolean {
@@ -126,6 +136,30 @@ export function computeLockedOfferIds(
     }
   });
   return set;
+}
+
+/**
+ * True while the most recent accept/cancel pair for this thread is "accepted" (no later
+ * cancel exists) — backs the seller-only "Cancel Offer" affordance. Derived purely from
+ * message order, matching web, so it survives refresh with no persisted status field.
+ */
+export function hasActiveAcceptedOffer(
+  messages: Array<{ text?: string | null; type?: string }>,
+): boolean {
+  let lastAcceptIndex = -1;
+  let lastCancelIndex = -1;
+  messages.forEach((m, i) => {
+    if (m.type === 'call') {
+      return;
+    }
+    if (isAcceptMessage(m.text)) {
+      lastAcceptIndex = i;
+    }
+    if (isOfferCancelledMessage(m.text)) {
+      lastCancelIndex = i;
+    }
+  });
+  return lastAcceptIndex >= 0 && lastAcceptIndex > lastCancelIndex;
 }
 
 export type PreellyRequestStatus = 'approved' | 'rejected';

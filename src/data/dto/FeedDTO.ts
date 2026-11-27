@@ -12,6 +12,7 @@ export interface QuickViewFieldDto {
 }
 
 export interface FeedReelDto {
+  productPrice: number;
   _id?: string;
   id?: string;
   title?: string;

@@ -35,7 +35,7 @@ import {
   DEFAULT_PRICE_MAX,
   DEFAULT_PRICE_MIN,
 } from '../../../types/categoryFilter.types';
-import { SearchListingItem } from '../../../types/search.types';
+import { SearchListingItem, SearchUserResult } from '../../../types/search.types';
 import {
   SEARCH_SORT_OPTIONS,
   SearchFilterParams,
@@ -59,6 +59,8 @@ import {
   getSearchTotal,
   useSearchProducts,
 } from '../../hooks/useSearchProducts';
+import { useSearchUsers } from '../../hooks/useSearchUsers';
+import { SearchUsersSection } from '../../components/search/SearchUsersSection';
 import { RootStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../hooks/useRedux';
 import { saveProduct } from '../../redux/slices/productSlice';
@@ -259,6 +261,14 @@ export const SearchResultScreen: React.FC = () => {
   }, [filters, navigation]);
 
   const searchQuery = useSearchProducts(filters, sort);
+  const usersQuery = useSearchUsers(filters.keyword);
+  const searchUsers = useMemo(() => usersQuery.data ?? [], [usersQuery.data]);
+  const handleOpenUser = useCallback(
+    (user: SearchUserResult) => {
+      navigation.navigate('OtherProfile', { userId: user.id });
+    },
+    [navigation],
+  );
   const { data: rootCategories = [] } = useCategories();
   const products = useMemo(() => {
     const flat = flattenSearchPages(searchQuery.data?.pages);
@@ -563,16 +573,21 @@ export const SearchResultScreen: React.FC = () => {
 
   const listHeader = useMemo(
     () => (
-      <View style={styles.resultHeader} onLayout={handleHeaderLayout}>
-        <Text style={[styles.resultTitle, { color: theme.text }]}>
-          Search result for "{resultLabel}"
-        </Text>
-        <Text style={[styles.resultCount, { color: theme.subText }]}>
-          {total.toLocaleString()} results
-        </Text>
+      <View onLayout={handleHeaderLayout}>
+        {/* Mirrors web's SearchResultsPage: a "People" row (GlobalSearchSections' Agents
+            section) rendered above the product grid, only when the keyword matches someone. */}
+        <SearchUsersSection users={searchUsers} onPressUser={handleOpenUser} />
+        <View style={styles.resultHeader}>
+          <Text style={[styles.resultTitle, { color: theme.text }]}>
+            Search result for "{resultLabel}"
+          </Text>
+          <Text style={[styles.resultCount, { color: theme.subText }]}>
+            {total.toLocaleString()} results
+          </Text>
+        </View>
       </View>
     ),
-    [handleHeaderLayout, resultLabel, theme.subText, theme.text, total],
+    [handleHeaderLayout, handleOpenUser, resultLabel, searchUsers, theme.subText, theme.text, total],
   );
 
   // Grid cells have a deterministic, fixed height (cardWidth is derived from screen width, and

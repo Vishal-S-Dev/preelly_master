@@ -61,7 +61,7 @@ export const ProductMetaInfo: React.FC<Props> = ({ data, onTitlePress }) => {
         </View>*/}
         <GradientPriceBadge
           currency={product.currency}
-          price={product.price}
+          price={product.productPrice}
           size="compact"
         />
       </View>

@@ -3,7 +3,9 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  KeyboardAvoidingView,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -28,6 +30,7 @@ import {
   CartItem,
   CartPopulatedProduct,
   CheckoutService,
+  DeliveryPriceCalculation,
   PickDropInfo,
   PreellyPayInfo,
 } from '../../../types/cartCheckout.types';
@@ -43,8 +46,10 @@ import {
   resolveListingPrice,
   serviceHighlights,
 } from '../../../utils/cartCheckoutUtils';
+import { resolveListingPriceAmount } from '../../../utils/listingPrice';
 import { resolveMediaUrl } from '../../../utils/mediaUrl';
-import { openCcavenuePaymentWebView } from '../../../utils/openCcavenuePaymentWebView';
+import { openPaymentWebView } from '../../../utils/openPaymentWebView';
+import { PaymentRequestError } from '../../../utils/paymentUtils';
 import { PickDropModal } from '../../components/cart/PickDropModal';
 import { PreellyPayModal } from '../../components/cart/PreellyPayModal';
 import { usePayment } from '../../hooks/usePayment';
@@ -68,14 +73,15 @@ const toCartProduct = (raw: unknown): CartPopulatedProduct | null => {
     title: typeof p.title === 'string' ? p.title : undefined,
     images: Array.isArray(p.images) ? (p.images as string[]) : undefined,
     video: typeof p.video === 'string' ? p.video : undefined,
+    // `raw` is either a cart-populated product (real field: `productPrice`) or a `ProductDTO`
+    // from `ProductApi.getProductById` (real field: `productPriceValue`) — resolve both before
+    // falling back to the legacy `price` field (never the placeholder value it's left at).
     productPrice:
-      typeof p.productPrice === 'number'
-        ? p.productPrice
-        : typeof p.productPriceValue === 'number'
-          ? p.productPriceValue
-          : typeof p.price === 'number'
-            ? p.price
-            : undefined,
+      resolveListingPriceAmount({
+        productPrice: typeof p.productPrice === 'number' ? p.productPrice : undefined,
+        productPriceValue: typeof p.productPriceValue === 'number' ? p.productPriceValue : undefined,
+        price: typeof p.price === 'number' ? p.price : undefined,
+      }) ?? undefined,
     price: typeof p.price === 'number' ? p.price : undefined,
     year: (p.year as string | number | undefined) ?? undefined,
     kilometers: (p.kilometers as string | number | undefined) ?? undefined,
@@ -385,24 +391,63 @@ export const CartCheckoutScreen: React.FC<Props> = ({ navigation, route }) => {
           amount: row.fee,
         })),
         couponCode: appliedCoupon?.couponCode ?? null,
-        pickDrop: pickDropInfo || null,
+        // `PickDropInfo` carries the drop coordinates as flat `lat`/`lng` (this app's own
+        // internal shape), but the backend's `quotePickDropDelivery` only ever reads
+        // `pickDrop.location.lat/lng` or `pickDrop.dropLatitude/dropLongitude` (the shape web
+        // sends) — never a bare `lat`/`lng`. Sending `pickDropInfo` as-is left the backend
+        // unable to find any coordinates at all, so it always rejected the payment with
+        // "Confirm the Pick & Drop location before paying" even after the user filled in a
+        // location. Re-shape at the request boundary instead of renaming the field everywhere
+        // this app already reads `pickDropInfo.lat`/`.lng` (the modal, the summary card, etc).
+        pickDrop: pickDropInfo
+          ? {
+              ...pickDropInfo,
+              location: { lat: pickDropInfo.lat, lng: pickDropInfo.lng },
+              dropLatitude: pickDropInfo.lat,
+              dropLongitude: pickDropInfo.lng,
+            }
+          : null,
         preelly: payPreelly
           ? { conditions: preellyInfo.conditions, comment: preellyInfo.comment }
           : null,
       });
 
-      if (!session?.paymentUrl || !session?.encRequest || !session?.accessCode) {
+      if (!session?.paymentUrl) {
         throw new Error('Invalid payment session');
       }
 
-      // RN equivalent of web redirectToGateway (hidden form POST → CCAvenue).
-      openCcavenuePaymentWebView(navigation, {
+      // RN equivalent of web `window.location.assign(paymentUrl)` → N-Genius hosted page.
+      openPaymentWebView(navigation, {
         session,
         closeCreatePost: false,
         paymentFlow: 'cart',
         productId: checkoutProductId,
       });
     } catch (error) {
+      // The courier price (or vehicle) changed since it was shown: show the new
+      // quote and let the buyer pay again (web CartCheckoutPage, 409 DELIVERY_QUOTE_CHANGED).
+      const changed =
+        error instanceof PaymentRequestError && error.code === 'DELIVERY_QUOTE_CHANGED'
+          ? (error.data?.delivery as DeliveryPriceCalculation | undefined)
+          : undefined;
+      if (changed && pickDropInfo) {
+        const deliveryCost = Number(changed.pricing?.totalPrice ?? 0);
+        setPickDropInfo({
+          ...pickDropInfo,
+          delivery: changed,
+          provider: changed.provider,
+          deliveryCost,
+          total: Number((pickDropInfo.fixCost + deliveryCost).toFixed(2)),
+          zoneName: changed.zone?.name ?? pickDropInfo.zoneName,
+          zoneCode: changed.zone?.code ?? pickDropInfo.zoneCode,
+          distanceKm:
+            typeof changed.distance?.kilometers === 'number'
+              ? changed.distance.kilometers
+              : pickDropInfo.distanceKm,
+        });
+        Alert.alert('Delivery price updated', error instanceof Error ? error.message : '');
+        return;
+      }
       Alert.alert(
         'Payment',
         error instanceof Error ? error.message : 'Could not start payment',
@@ -482,24 +527,38 @@ export const CartCheckoutScreen: React.FC<Props> = ({ navigation, route }) => {
           </>
         ) : kind === 'pickdrop' && pickDrop && pickDropInfo ? (
           <>
-            <View style={styles.metaRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.fieldLabel}>Select Date*</Text>
-                <View style={styles.fieldBox}>
-                  <Text style={styles.fieldText}>{formatCartDate(pickDropInfo.date)}</Text>
-                </View>
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.fieldLabel}>Select Time*</Text>
-                <View style={styles.fieldBox}>
-                  <Text style={styles.fieldText}>{pickDropInfo.timeSlot}</Text>
-                </View>
-              </View>
+            {/* No time field — matches web's Pick & Drop card, which only ever captures a
+                date (see CartCheckoutPage.jsx's PickDropModal); mobile used to show a
+                "Select Time*" box here too, defaulted to a value the user never actually
+                chose (the time-slot picker itself was already hidden in PickDropModal). */}
+            <Text style={styles.fieldLabel}>Select Date*</Text>
+            <View style={styles.fieldBox}>
+              <Text style={styles.fieldText}>{formatCartDate(pickDropInfo.date)}</Text>
             </View>
             <Text style={styles.fieldLabel}>Address</Text>
             <View style={styles.fieldBox}>
               <Text style={styles.fieldText}>{pickDropInfo.address}</Text>
             </View>
+            {/* Courier quote, as on web's Pick & Drop card. */}
+            {pickDropInfo.zoneName ? (
+              <>
+                <Text style={styles.fieldLabel}>
+                  {pickDropInfo.provider === 'LALAMOVE' ? 'Courier' : 'Zone'}
+                </Text>
+                <View style={styles.fieldBox}>
+                  <Text style={styles.fieldText}>
+                    {pickDropInfo.zoneName}
+                    {typeof pickDropInfo.distanceKm === 'number'
+                      ? ` · ${pickDropInfo.distanceKm} km`
+                      : ''}
+                  </Text>
+                </View>
+                <Text style={styles.fieldLabel}>Delivery Price</Text>
+                <View style={styles.fieldBox}>
+                  <Text style={styles.fieldText}>{formatAed(pickDropInfo.deliveryCost, 2)}</Text>
+                </View>
+              </>
+            ) : null}
             <Pressable onPress={() => setPickDropModalOpen(true)}>
               <Text style={styles.editLink}>EDIT</Text>
             </Pressable>
@@ -569,8 +628,13 @@ export const CartCheckoutScreen: React.FC<Props> = ({ navigation, route }) => {
         </Pressable>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <Text style={styles.secureTitle}>Secure Checkout</Text>
+      <KeyboardAvoidingView style={styles.keyboardAvoider} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView
+          style={styles.scrollFlex}
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled">
+          <Text style={styles.secureTitle}>Secure Checkout</Text>
 
         <View style={styles.listingCard}>
           {imgSrc ? (
@@ -693,28 +757,29 @@ export const CartCheckoutScreen: React.FC<Props> = ({ navigation, route }) => {
           </>
         )}
 
-        <View style={styles.totalDivider} />
-        <View style={styles.totalRow}>
-          <Text style={styles.totalLabel}>Total</Text>
-          <Text style={styles.totalValue}>{formatAed(totals.total, 2)}</Text>
-        </View>
-      </ScrollView>
+          <View style={styles.totalDivider} />
+          <View style={styles.totalRow}>
+            <Text style={styles.totalLabel}>Total</Text>
+            <Text style={styles.totalValue}>{formatAed(totals.total, 2)}</Text>
+          </View>
+        </ScrollView>
 
-      <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-        <Pressable
-          style={[styles.payBtn, paying ? { opacity: 0.55 } : null]}
-          onPress={() => void handleCheckout()}
-          disabled={paying}
-          accessibilityRole="button"
-          accessibilityLabel={`Pay ${formatAed(totals.total, 2)}`}
-        >
-          {paying ? (
-            <ActivityIndicator color="#FFF" />
-          ) : (
-            <Text style={styles.payBtnText}>Pay {formatAed(totals.total, 2)}</Text>
-          )}
-        </Pressable>
-      </View>
+        <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+          <Pressable
+            style={[styles.payBtn, paying ? { opacity: 0.55 } : null]}
+            onPress={() => void handleCheckout()}
+            disabled={paying}
+            accessibilityRole="button"
+            accessibilityLabel={`Pay ${formatAed(totals.total, 2)}`}
+          >
+            {paying ? (
+              <ActivityIndicator color="#FFF" />
+            ) : (
+              <Text style={styles.payBtnText}>Pay {formatAed(totals.total, 2)}</Text>
+            )}
+          </Pressable>
+        </View>
+      </KeyboardAvoidingView>
 
       <PreellyPayModal
         visible={preellyModalOpen}

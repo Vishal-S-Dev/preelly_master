@@ -98,7 +98,8 @@ export const pdStyles = StyleSheet.create({
     }),
   },
   headerCard: {
-    marginTop: -hp('4%'),
+    //marginTop: -hp('4%'),
+    marginTop: hp('2%'),
     marginHorizontal: wp('4%'),
     backgroundColor: PD_COLORS.card,
     borderRadius: 18,

@@ -36,6 +36,8 @@ const BORDER = '#D1D5DB';
  */
 export type VideoProcessingPhase = 'preparing' | 'uploading' | 'processing' | 'success' | 'error';
 
+type PhaseCopy = Record<'preparing' | 'uploading' | 'processing' | 'success', { title: string; message: string }>;
+
 interface Props {
   phase: VideoProcessingPhase;
   /** 0-100, only meaningful while phase === 'uploading'. */
@@ -45,9 +47,16 @@ interface Props {
   errorMessage?: string | null;
   onCancel: () => void;
   onRetry: () => void;
+  /** Overrides this sheet's default video-specific copy, whole phases at a time — e.g.
+   * PreviewStepScreen reuses this same upload-progress UI for "posting the listing" rather
+   * than "processing a video" (where the default "extracting key frames…" copy would be
+   * actively misleading). Any phase left out keeps the built-in video copy. */
+  copyOverrides?: Partial<PhaseCopy>;
+  /** The reassurance line under the progress bar — defaults to the video-specific wording. */
+  secureNoteText?: string;
 }
 
-const COPY: Record<'preparing' | 'uploading' | 'processing' | 'success', { title: string; message: string }> = {
+const COPY: PhaseCopy = {
   preparing: {
     title: 'Preparing your video',
     message: 'Getting your video ready to upload…',
@@ -77,9 +86,13 @@ const PHASE_ICON: Record<'preparing' | 'uploading' | 'processing', string> = {
 };
 
 export const VideoProcessingSheet = forwardRef<BottomSheetModal, Props>(
-  ({ phase, progress, isTakingLonger, errorMessage, onCancel, onRetry }, ref) => {
+  (
+    { phase, progress, isTakingLonger, errorMessage, onCancel, onRetry, copyOverrides, secureNoteText },
+    ref,
+  ) => {
     const insets = useSafeAreaInsets();
     const clampedProgress = Math.max(0, Math.min(100, Math.round(progress)));
+    const copy: PhaseCopy = { ...COPY, ...copyOverrides };
 
     const [reduceMotionEnabled, setReduceMotionEnabled] = useState(false);
     useEffect(() => {
@@ -99,13 +112,13 @@ export const VideoProcessingSheet = forwardRef<BottomSheetModal, Props>(
       };
     }, []);
 
-    const title = phase === 'error' ? ERROR_TITLE : COPY[phase].title;
+    const title = phase === 'error' ? ERROR_TITLE : copy[phase].title;
     const message =
       phase === 'error'
         ? errorMessage || DEFAULT_ERROR_MESSAGE
         : phase === 'processing' && isTakingLonger
         ? LONGER_PROCESSING_MESSAGE
-        : COPY[phase].message;
+        : copy[phase].message;
 
     // Announce stage changes for VoiceOver/TalkBack users who aren't watching the animation.
     const lastAnnouncedRef = useRef('');
@@ -169,7 +182,11 @@ export const VideoProcessingSheet = forwardRef<BottomSheetModal, Props>(
       return (
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <LottieView
-            source={require('../../../../assets/lottie/ai.json')}
+            // NOT `ai.json` — that asset embeds 9 full-resolution base64 PNGs and is 4.8MB,
+            // which was crashing Android with OutOfMemoryError while parsing/mounting it
+            // (`LottieAnimationView.setAnimationFromJson` → `String.getBytes()`) at the exact
+            // moment this sheet mounts alongside the freshly-picked video's own preview player.
+            source={require('../../../../assets/lottie/video_processing.json')}
             autoPlay
             loop
             style={styles.lottie}
@@ -238,7 +255,7 @@ export const VideoProcessingSheet = forwardRef<BottomSheetModal, Props>(
               <View style={styles.secureNote}>
                 <Icon name="shield-lock-outline" size={14} color={SUBTEXT} />
                 <Text style={styles.secureNoteText}>
-                  Your video is encrypted and kept secure.
+                  {secureNoteText ?? 'Your video is encrypted and kept secure.'}
                 </Text>
               </View>
             </View>
@@ -252,7 +269,7 @@ export const VideoProcessingSheet = forwardRef<BottomSheetModal, Props>(
                 onPress={onRetry}
                 style={({ pressed }) => [styles.retryBtn, pressed ? styles.retryBtnPressed : null]}
                 accessibilityRole="button"
-                accessibilityLabel="Try again processing video"
+                accessibilityLabel="Try again"
               >
                 <Text style={styles.retryText}>Try Again</Text>
               </Pressable>
@@ -263,7 +280,7 @@ export const VideoProcessingSheet = forwardRef<BottomSheetModal, Props>(
                 onPress={onCancel}
                 style={({ pressed }) => [styles.cancelBtn, pressed ? styles.cancelBtnPressed : null]}
                 accessibilityRole="button"
-                accessibilityLabel="Cancel video processing"
+                accessibilityLabel="Cancel"
               >
                 <Text style={styles.cancelText}>Cancel</Text>
               </Pressable>

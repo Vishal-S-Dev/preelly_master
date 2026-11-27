@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { heightPercentageToDP as hp } from 'react-native-responsive-screen';
 import { Product } from '../../../domain/models/Product';
 import { RootStackParamList } from '../../navigation/types';
+import { useRequireAuth } from '../../hooks/useRequireAuth';
 import { mapProductToQuickView } from './mapProductToQuickView';
 // import { ProductBottomActions } from './ProductBottomActions';
 import { ChatWithSellerButton } from './ChatWithSellerButton';
@@ -54,6 +55,23 @@ export const ProductQuickViewSheet = forwardRef<BottomSheetModal, Props>(
     ref,
   ) => {
     const insets = useSafeAreaInsets();
+    const { requireAuth } = useRequireAuth();
+    const guardedOnLike = useCallback(
+      (id: string) => requireAuth('Please sign in to like this listing.', () => onLike(id)),
+      [onLike, requireAuth],
+    );
+    const guardedOnSave = useCallback(
+      (id: string) => requireAuth('Please sign in to save this listing.', () => onSave(id)),
+      [onSave, requireAuth],
+    );
+    const guardedOnComment = useCallback(
+      (p: Product) => requireAuth('Please sign in to comment.', () => onComment?.(p)),
+      [onComment, requireAuth],
+    );
+    const guardedOnShare = useCallback(
+      (p: Product) => requireAuth('Please sign in to share this listing.', () => onShare?.(p)),
+      [onShare, requireAuth],
+    );
     // Dragging the handle from the 70% snap point up to the second, full-height snap point is
     // what drives the quick-view → detail-like cross-fade in ProductQuickViewBody.
     const snapPoints = useMemo(() => ['70%', '100%'], []);
@@ -176,10 +194,10 @@ export const ProductQuickViewSheet = forwardRef<BottomSheetModal, Props>(
 
           <ProductQuickViewBody
             quickViewData={quickViewData}
-            onLike={onLike}
-            onSave={onSave}
-            onComment={onComment}
-            onShare={onShare}
+            onLike={guardedOnLike}
+            onSave={guardedOnSave}
+            onComment={onComment ? guardedOnComment : undefined}
+            onShare={onShare ? guardedOnShare : undefined}
             onTitlePress={onOpenDetail ? handleTitlePress : undefined}
             navigation={navigation}
           />

@@ -71,7 +71,7 @@ export const PaymentPendingScreen: React.FC<Props> = ({ navigation, route }) => 
       title="Payment Pending"
       subtitle={
         message ||
-        'Your payment is being confirmed. Complete payment on CCAvenue, then tap Check Status.'
+        'Your payment is being confirmed. If you completed the payment, tap Check Status.'
       }
       orderId={orderId}
       amount={amount}

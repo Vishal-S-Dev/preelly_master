@@ -145,8 +145,14 @@ export const UserProfileScreen: React.FC = () => {
       Alert.alert('Unavailable', 'Unblock this user to send them a message.');
       return;
     }
+    // The backend's chat-creation endpoint has no product-less "direct message" mode (it's
+    // always `{productId, sellerId}`, or the singleton `type: 'support'` thread) — so opening
+    // a thread from a profile still has to anchor on one of this person's own listings. What
+    // changes here is `openedAsDirectMessage: true`: it tells ChatThreadScreen to present this
+    // as a plain one-on-one conversation (no pinned product banner, no offer flow) instead of
+    // a product chat — see the reel-share DM treatment it already reuses this for.
     const productId = items[0]?.id ?? reelProducts[0]?.id;
-    void openChat(productId, userId);
+    void openChat(productId, userId, { openedAsDirectMessage: true });
   }, [followState.status, items, openChat, reelProducts, userId]);
 
   const openFollowers = useCallback(() => {

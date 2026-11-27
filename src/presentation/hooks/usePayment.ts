@@ -6,7 +6,7 @@ import {
   PaymentInitiateResponse,
   PaymentTransaction,
 } from '../../types/payment.types';
-import { getPaymentErrorMessage } from '../../utils/paymentUtils';
+import { getPaymentErrorMessage, toPaymentRequestError } from '../../utils/paymentUtils';
 
 export const usePayment = () => {
   const [loading, setLoading] = useState(false);
@@ -71,9 +71,9 @@ export const usePayment = () => {
       setSession(result);
       return result;
     } catch (err) {
-      const message = getPaymentErrorMessage(err);
-      setError(message);
-      throw new Error(message);
+      const wrapped = toPaymentRequestError(err);
+      setError(wrapped.message);
+      throw wrapped;
     } finally {
       setLoading(false);
       inFlightRef.current = false;

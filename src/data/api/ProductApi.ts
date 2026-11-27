@@ -1,6 +1,8 @@
+import { AxiosProgressEvent } from 'axios';
 import { API_ENDPOINTS, PAGINATION } from '../../constants/appConstants';
 import { ENV } from '../../constants/env';
 import { ArchivedListingsResponseDTO, ArchiveSortKey } from '../../types/archives.types';
+import { AdInsightResponseDTO, AdInsightTrendWindow } from '../../types/adInsight.types';
 import { ProductDTO, ProductsResponseDTO } from '../dto/ProductDTO';
 import { httpClient } from './httpClient';
 
@@ -10,6 +12,14 @@ const withBase = (path: string): string =>
   path.startsWith('http')
     ? path
     : `${PRODUCTS_BASE_URL}${path.startsWith('/') ? '' : '/'}${path}`;
+
+export interface CheckoutEligibility {
+  allowed: boolean;
+  status: 'available' | 'sold' | 'hold';
+  message: string | null;
+  code: string | null;
+  holdExpiresAt: string | null;
+}
 
 export interface ProductLikeResponseDTO {
   liked: boolean;
@@ -138,7 +148,26 @@ export const ProductApi = {
     );
   },
 
-  async createProduct(formData: FormData): Promise<{ id?: string }> {
+  /** Authenticated (non-guest) watch-time view — mirrors web's `POST /products/:id/video-view`,
+   * which dedupes server-side by user and recomputes the product's view count from distinct
+   * viewers rather than a raw increment. */
+  async recordVideoView(productId: string): Promise<void> {
+    await httpClient.post(
+      `${API_ENDPOINTS.PRODUCTS}/${productId}/video-view`,
+      undefined,
+      { baseURL: PRODUCTS_BASE_URL },
+    );
+  },
+
+  async createProduct(
+    formData: FormData,
+    options?: {
+      /** Real multipart upload progress (0-100 available via progressEvent.loaded/total). */
+      onUploadProgress?: (progressEvent: AxiosProgressEvent) => void;
+      /** Lets callers cancel the in-flight upload (e.g. a "Cancel" button on a progress sheet). */
+      signal?: AbortSignal;
+    },
+  ): Promise<{ id?: string }> {
     const { data } = await httpClient.post<{ _id?: string; id?: string; data?: { _id?: string } }>(
       API_ENDPOINTS.PRODUCTS,
       formData,
@@ -150,6 +179,8 @@ export const ProductApi = {
         // a much smaller video cap and was observed timing out on real devices with a full-size
         // video + several photos in one multipart request).
         timeout: 600000,
+        onUploadProgress: options?.onUploadProgress,
+        signal: options?.signal,
       },
     );
     return { id: data?._id ?? data?.id ?? data?.data?._id };
@@ -247,6 +278,45 @@ export const ProductApi = {
       { baseURL: PRODUCTS_BASE_URL },
     );
     return { alreadyInWarehouse: Boolean(data?.alreadyInWarehouse) };
+  },
+
+  /**
+   * Backend: GET /api/products/:id/checkout-eligibility — advisory pre-check (auth'd buyer)
+   * used before opening an offer/checkout UI, mirrors web's productService.getCheckoutEligibility.
+   * `allowed=false` + `status='hold'` means another buyer's accepted offer currently holds the
+   * product; `status='sold'` means it's terminally sold. Does not mutate any state server-side.
+   */
+  async getCheckoutEligibility(productId: string): Promise<CheckoutEligibility> {
+    const { data } = await httpClient.get<{ data?: CheckoutEligibility }>(
+      `${API_ENDPOINTS.PRODUCTS}/${productId}/checkout-eligibility`,
+      { baseURL: PRODUCTS_BASE_URL },
+    );
+    return {
+      allowed: Boolean(data?.data?.allowed),
+      status: data?.data?.status ?? 'available',
+      message: data?.data?.message ?? null,
+      code: data?.data?.code ?? null,
+      holdExpiresAt: data?.data?.holdExpiresAt ?? null,
+    };
+  },
+
+  /**
+   * Backend: GET /api/products/:id/insights — same endpoint web's seller-facing "Ad
+   * Insights" dashboard page calls (`productService.getProductInsights`). `days` selects the
+   * trend window (7/30/90); omitted defaults to the backend's own default window.
+   */
+  async getProductInsights(
+    productId: string,
+    params?: { days?: AdInsightTrendWindow },
+  ): Promise<AdInsightResponseDTO> {
+    const { data } = await httpClient.get<AdInsightResponseDTO | { data?: AdInsightResponseDTO }>(
+      `${API_ENDPOINTS.PRODUCTS}/${productId}/insights`,
+      {
+        baseURL: PRODUCTS_BASE_URL,
+        params: params?.days ? { days: params.days } : undefined,
+      },
+    );
+    return (data as { data?: AdInsightResponseDTO })?.data ?? (data as AdInsightResponseDTO);
   },
 
   withBase,

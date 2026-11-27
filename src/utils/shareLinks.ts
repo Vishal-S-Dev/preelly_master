@@ -7,6 +7,7 @@ import {
   REEL_DEEP_LINK_RE,
   REEL_URL_RE,
 } from './reelShareUtils';
+import { resolveListingPriceAmount } from './listingPrice';
 
 const WEB_BASE = 'https://preelly.app';
 
@@ -22,11 +23,12 @@ export const buildWebShareUrl = (contentType: ShareContentType, contentId: strin
 
 export const productToSharePayload = (product: Product, contentType: ShareContentType = 'reel'): SharePayload => {
   const deepLink = buildDeepLink(contentType, product.id);
+  const price = resolveListingPriceAmount(product);
   return {
     contentId: product.id,
     contentType,
     title: product.title,
-    subtitle: `${product.currency} ${product.price.toLocaleString()}`,
+    subtitle: price != null ? `${product.currency} ${price.toLocaleString()}` : '',
     thumbnail: product.imageUrl || product.videoUrl,
     deepLink,
     productId: product.id,

@@ -22,6 +22,8 @@ interface UseMapLocationPickerOptions {
   onLocateYourItemChange: (value: string) => void;
   onAddressChange: (value: string) => void;
   onDetailLocationChange?: (value: string) => void;
+  /** City resolved for the pin (e.g. fills the listing's "Location" field). */
+  onCityChange?: (value: string) => void;
 }
 
 interface UseMapLocationPickerResult {
@@ -48,6 +50,7 @@ export const useMapLocationPicker = ({
   onLocateYourItemChange,
   onAddressChange,
   onDetailLocationChange,
+  onCityChange,
 }: UseMapLocationPickerOptions): UseMapLocationPickerResult => {
   const mapControllerRef = useRef<MapController | null>(null);
   const geocodeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -92,8 +95,11 @@ export const useMapLocationPicker = ({
       onLocateYourItemChange(result.locateLabel);
       onAddressChange(result.buildingStreet);
       onDetailLocationChange?.(result.formattedAddress);
+      if (result.city) {
+        onCityChange?.(result.city);
+      }
     },
-    [onAddressChange, onDetailLocationChange, onLocateYourItemChange],
+    [onAddressChange, onCityChange, onDetailLocationChange, onLocateYourItemChange],
   );
 
   const scheduleReverseGeocode = useCallback(

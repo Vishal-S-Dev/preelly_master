@@ -9,6 +9,7 @@ import { LikeProductUseCase, SaveProductUseCase } from '../../../domain/usecases
 import {
   recordProductViewSilently,
 } from '../../../services/productView.service';
+import { resolveListingPriceAmount } from '../../../utils/listingPrice';
 
 const productRepo = new ProductRepositoryImpl();
 const likeProductUseCase = new LikeProductUseCase(productRepo);
@@ -34,7 +35,7 @@ const mapFeedReelToProduct = (item: FeedReelDto): Product => {
     id,
     title: item.title ?? 'Untitled Product',
     description: item.description ?? item.caption ?? '',
-    price: item.price ?? 0,
+    productPrice: resolveListingPriceAmount(item) ?? 0,
     currency: item.currency ?? 'AED',
     videoUrl,
     imageUrl: firstImage,
@@ -185,7 +186,9 @@ export const saveProduct = createAsyncThunk(
 );
 
 /**
- * Fire-and-forget product view after ≥70% watch. Never surfaces errors to UI.
+ * Fire-and-forget product view after ≥50% watch. Never surfaces errors to UI. Real logged-in
+ * (non-guest) viewers record via the authenticated video-view endpoint; guests still record via
+ * the plain view-increment endpoint — mirrors the web app's endpoint split by auth state.
  */
 export const markProductViewed = createAsyncThunk(
   'product/markProductViewed',
@@ -195,11 +198,9 @@ export const markProductViewed = createAsyncThunk(
   ) => {
     const auth = (getState() as { auth?: { isAuthenticated?: boolean; isGuest?: boolean } })
       .auth;
-    if (!auth?.isAuthenticated || auth.isGuest) {
-      return { productId, recorded: false };
-    }
+    const authenticated = Boolean(auth?.isAuthenticated) && !auth?.isGuest;
 
-    const recorded = await recordProductViewSilently(productId, { isViewed });
+    const recorded = await recordProductViewSilently(productId, { isViewed, authenticated });
     return { productId, recorded };
   },
 );

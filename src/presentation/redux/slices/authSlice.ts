@@ -338,7 +338,15 @@ const authSlice = createSlice({
           state.isAuthenticated = true;
           state.isGuest = false;
 
-          const next = resolveNextAuthJourneyStep(action.payload.session.user);
+          // Email-code login signs straight in, like the web (VerifyEmailOtpPage): a
+          // missing phone is asked for later, when posting an ad (MainTabs Create gate),
+          // not as a blocking "Enter Phone No." step. Only WhatsApp logins and the
+          // attach/complete chains still require both channels here.
+          const arg = action.meta.arg;
+          const isEmailCodeLogin = (arg.channel ?? 'email') === 'email' && !arg.linkMode;
+          const next = isEmailCodeLogin
+            ? resolveNextAuthJourneyStepForOAuth(action.payload.session.user)
+            : resolveNextAuthJourneyStep(action.payload.session.user);
           if (next) {
             state.authJourney = mergeAuthJourney(state.authJourney, {
               ...next,
@@ -477,7 +485,10 @@ const authSlice = createSlice({
         state.isAuthenticated = Boolean(action.payload.accessToken);
 
         if (state.isAuthenticated && action.payload.user) {
-          const next = resolveNextAuthJourneyStep(action.payload.user);
+          // A stored session already has a token, so never bounce a signed-in user back
+          // into the phone-link screens on app start (that blocked email / Google users
+          // who skipped it). Phone is enforced at post-ad time instead.
+          const next = resolveNextAuthJourneyStepForOAuth(action.payload.user);
           state.authJourney = next ? mergeAuthJourney(null, next) : null;
         } else {
           state.authJourney = null;

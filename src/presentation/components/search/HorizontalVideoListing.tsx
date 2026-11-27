@@ -8,6 +8,7 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { SearchListingItem } from '../../../types/search.types';
+import { formatResolvedListingPrice } from '../../../utils/listingPrice';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import { SEARCH_CARD_HEIGHT, SEARCH_CARD_WIDTH } from './searchStyles';
 
@@ -40,7 +41,7 @@ const ListingCard = memo<{
     transform: [{ scale: scale.value }],
   }));
 
-  const priceLabel = `${item.currency} ${item.price.toLocaleString()}`;
+  const priceLabel = formatResolvedListingPrice(item.price, item.currency);
 
   return (
     <AnimatedPressable

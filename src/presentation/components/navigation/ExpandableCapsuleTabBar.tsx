@@ -27,14 +27,34 @@ const CAPSULE_TRANSITION = LinearTransition.springify().damping(30).stiffness(18
  * saved-tab param, etc.) keeps working unmodified. See `AppNavigator`'s `MainTabs.Tab.Screen`
  * listeners for what those per-route intercepts do.
  */
-export const ExpandableCapsuleTabBar: React.FC<BottomTabBarProps> = ({
-  state,
-  descriptors,
-  navigation,
-  insets,
+export interface CapsuleMenuItem {
+  key: string;
+  label: string;
+  focused: boolean;
+  renderIcon: (props: { focused: boolean; color: string; size: number }) => React.ReactNode;
+}
+
+interface CapsuleMenuProps {
+  items: CapsuleMenuItem[];
+  expanded: boolean;
+  setExpanded: (expanded: boolean) => void;
+  bottomInset: number;
+  onSelect: (key: string) => void;
+}
+
+/**
+ * The floating nav capsule itself (collapsed circle ↔ labeled row). Presentational only, so it
+ * can be drawn both by the tab navigator (below) and over full-screen stack screens that sit
+ * outside the tabs (e.g. the profile reel feed — see StandaloneTabMenu).
+ */
+export const CapsuleMenu: React.FC<CapsuleMenuProps> = ({
+  items,
+  expanded,
+  setExpanded,
+  bottomInset,
+  onSelect,
 }) => {
   const theme = useAppTheme();
-  const { expanded, setExpanded } = useTabBarExpansion();
 
   const toggleExpanded = useCallback(() => {
     const next = !expanded;
@@ -50,7 +70,7 @@ export const ExpandableCapsuleTabBar: React.FC<BottomTabBarProps> = ({
       style={[
         styles.wrap,
         expanded ? styles.wrapExpanded : styles.wrapCollapsed,
-        { paddingBottom: insets.bottom + MIN_BOTTOM_MARGIN },
+        { paddingBottom: bottomInset + MIN_BOTTOM_MARGIN },
       ]}
     >
       <Animated.View layout={CAPSULE_TRANSITION} style={styles.shadowWrap}>
@@ -62,64 +82,36 @@ export const ExpandableCapsuleTabBar: React.FC<BottomTabBarProps> = ({
               style={styles.expandedRow}
               accessibilityRole="tablist"
             >
-              {state.routes.map((route, index) => {
-                const focused = index === state.index;
-                const { options } = descriptors[route.key];
-                const label =
-                  typeof options.tabBarLabel === 'string'
-                    ? options.tabBarLabel
-                    : (options.title ?? route.name);
-
-                const onPress = () => {
-                  const event = navigation.emit({
-                    type: 'tabPress',
-                    target: route.key,
-                    canPreventDefault: true,
-                  });
-                  if (!focused && !event.defaultPrevented) {
-                    navigation.dispatch({
-                      ...CommonActions.navigate(route),
-                      target: state.key,
-                    });
-                  }
-                  setExpanded(false);
-                };
-
-                return (
-                  <Pressable
-                    key={route.key}
-                    onPress={onPress}
-                    style={[
-                      styles.item,
-                      focused && { backgroundColor: theme.pillBg },
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: focused }}
-                    accessibilityLabel={`${label} tab`}
+              {items.map(item => (
+                <Pressable
+                  key={item.key}
+                  onPress={() => {
+                    onSelect(item.key);
+                    setExpanded(false);
+                  }}
+                  style={[styles.item, item.focused && { backgroundColor: theme.pillBg }]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: item.focused }}
+                  accessibilityLabel={`${item.label} tab`}
+                >
+                  {item.renderIcon({
+                    focused: item.focused,
+                    color: item.focused ? theme.primary : theme.text,
+                    size: 22,
+                  })}
+                  <Text
+                    style={[styles.itemLabel, { color: item.focused ? theme.primary : theme.text }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.8}
                   >
-                    {options.tabBarIcon?.({
-                      focused,
-                      color: focused ? theme.primary : theme.text,
-                      size: 22,
-                    })}
-                    <Text
-                      style={[
-                        styles.itemLabel,
-                        { color: focused ? theme.primary : theme.text },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+                    {item.label}
+                  </Text>
+                </Pressable>
+              ))}
             </Animated.View>
           ) : (
-            <Animated.View
-              entering={FadeIn.duration(180)}
-              exiting={FadeOut.duration(140)}
-            >
+            <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)}>
               <Pressable
                 onPress={toggleExpanded}
                 style={styles.collapsedTrigger}
@@ -134,6 +126,56 @@ export const ExpandableCapsuleTabBar: React.FC<BottomTabBarProps> = ({
         </View>
       </Animated.View>
     </View>
+  );
+};
+
+/**
+ * Floating overlay replacement for the default `@react-navigation/bottom-tabs` bar. Reuses the
+ * library's own tab-press contract — `navigation.emit('tabPress', ...)` then
+ * `navigation.dispatch(CommonActions.navigate(route))` unless a route's own `listeners` call
+ * `preventDefault()` — so every existing per-tab behavior (Bookmark/Create redirects, etc.)
+ * keeps working unmodified. See `AppNavigator`'s `MainTabs.Tab.Screen` listeners.
+ */
+export const ExpandableCapsuleTabBar: React.FC<BottomTabBarProps> = ({
+  state,
+  descriptors,
+  navigation,
+  insets,
+}) => {
+  const { expanded, setExpanded } = useTabBarExpansion();
+
+  const items: CapsuleMenuItem[] = state.routes.map((route, index) => {
+    const { options } = descriptors[route.key];
+    const label =
+      typeof options.tabBarLabel === 'string' ? options.tabBarLabel : (options.title ?? route.name);
+    return {
+      key: route.key,
+      label,
+      focused: index === state.index,
+      renderIcon: props => options.tabBarIcon?.(props) ?? null,
+    };
+  });
+
+  const onSelect = (key: string) => {
+    const index = state.routes.findIndex(r => r.key === key);
+    const route = state.routes[index];
+    if (!route) {
+      return;
+    }
+    const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+    if (index !== state.index && !event.defaultPrevented) {
+      navigation.dispatch({ ...CommonActions.navigate(route), target: state.key });
+    }
+  };
+
+  return (
+    <CapsuleMenu
+      items={items}
+      expanded={expanded}
+      setExpanded={setExpanded}
+      bottomInset={insets.bottom}
+      onSelect={onSelect}
+    />
   );
 };
 
@@ -186,14 +228,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    // Inset the first/last tab from the capsule's rounded ends, and keep a gap between
+    // neighbours so the active pill never touches (or gets clipped by) the edge.
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    gap: 6,
   },
   item: {
+    // Equal share of the row: five tabs always fit, whatever the screen width or font scale.
+    flex: 1,
+    minWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    minWidth: 66,
-    paddingHorizontal: 10,
+    paddingHorizontal: 4,
     paddingVertical: 6,
     borderRadius: 28,
     gap: 2,

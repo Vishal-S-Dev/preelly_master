@@ -4,7 +4,8 @@ import { ProductApi } from '../data/api/ProductApi';
 const inFlightViews = new Set<string>();
 const completedViews = new Set<string>();
 
-const VIEW_WATCH_THRESHOLD = 0.7;
+// Matches the web app's `useProductVideoViewTracking` threshold (WATCH_THRESHOLD = 0.5).
+const VIEW_WATCH_THRESHOLD = 0.5;
 
 export const PRODUCT_VIEW_WATCH_THRESHOLD = VIEW_WATCH_THRESHOLD;
 
@@ -25,20 +26,27 @@ export const shouldSkipProductView = (
 };
 
 /**
- * Silently POST `/api/products/:id/view` once the user qualifies.
- * Never throws / never alerts — safe to fire from playback progress.
+ * Silently record a watch-time view once the user qualifies, mirroring web's endpoint split:
+ * a real logged-in (non-guest) viewer hits `POST /products/:id/video-view` (server dedupes by
+ * user and recomputes the count from distinct viewers), a guest hits the plain
+ * `POST /products/:id/view` increment. Never throws / never alerts — safe to fire from
+ * playback progress.
  */
 export const recordProductViewSilently = async (
   productId: string,
-  options?: { isViewed?: boolean },
+  options: { isViewed?: boolean; authenticated: boolean },
 ): Promise<boolean> => {
-  if (shouldSkipProductView(productId, options?.isViewed)) {
+  if (shouldSkipProductView(productId, options.isViewed)) {
     return false;
   }
 
   inFlightViews.add(productId);
   try {
-    await ProductApi.viewProduct(productId);
+    if (options.authenticated) {
+      await ProductApi.recordVideoView(productId);
+    } else {
+      await ProductApi.viewProduct(productId);
+    }
     completedViews.add(productId);
     return true;
   } catch {

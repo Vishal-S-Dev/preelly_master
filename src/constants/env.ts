@@ -33,13 +33,13 @@ export const ENV = {
   API_BASE_URL:
     (__DEV__ ? devBaseUrl : prodBaseUrl) ??
     (__DEV__
-      ? 'https://beta.preelly.xyz/preelly-api'
-      : 'https://beta.preelly.xyz/preelly-api'),
+      ? 'https://preelly.com/preelly-api'
+      : 'https://preelly.com/preelly-api'),
   WEB_API_BASE_URL:
     (__DEV__ ? devWebBaseUrl : prodWebBaseUrl) ??
     (__DEV__
-      ? 'https://beta.preelly.xyz/preelly-api'
-      : 'https://beta.preelly.xyz/preelly-api'),
+      ? 'https://preelly.com/preelly-api'
+      : 'https://preelly.com/preelly-api'),
   API_TIMEOUT_MS: 12000,
   /** OAuth 2.0 Web client ID — required by GoogleSignin.configure() to request an idToken. */
   GOOGLE_WEB_CLIENT_ID: googleWebClientId ?? '',

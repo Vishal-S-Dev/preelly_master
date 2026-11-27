@@ -8,6 +8,7 @@ import {
   ProductVehicleFeatureDTO,
 } from '../data/dto/ProductDTO';
 import { extractProductLocationCoordinates } from '../utils/resolveLocationCoordinates';
+import { resolveListingPriceAmount } from '../utils/listingPrice';
 import {
   ProductAttribute,
   ProductDetailView,
@@ -118,12 +119,13 @@ const mapDtoToProduct = (dto: ProductDTO): Product => {
   const imageUrl = images[0] ?? '';
   const seller = dto.seller;
   const contactPhone = dto.contactPhone ?? dto.phoneNumber ?? seller?.phone ?? undefined;
+  const price = resolveListingPriceAmount(dto) ?? 0;
 
   return {
     id,
     title: dto.title ?? dto.name ?? 'Untitled Product',
     description: dto.description ?? '',
-    price: typeof dto.productPriceValue === 'number' ? dto.productPriceValue : (dto.price ?? 0),
+    productPrice: price,
     currency: dto.currency ?? 'AED',
     videoUrl: dto.video ? ProductApi.withBase(dto.video) : '',
     imageUrl,
@@ -131,7 +133,8 @@ const mapDtoToProduct = (dto: ProductDTO): Product => {
     location:
       dto.location ??
       ([dto.area, dto.city, dto.country].filter(Boolean).join(', ') || 'UAE'),
-    likesCount: dto.likes?.length ?? 0,
+    likesCount: dto.likesCount ?? dto.likes?.length ?? 0,
+    commentCount: dto.commentCount ?? 0,
     views: dto.views ?? 0,
     isSaved: Boolean(dto.saved ?? dto.isSaved),
     isViewed: Boolean(dto.isViewed ?? dto.viewed),
@@ -435,7 +438,7 @@ const buildSimilar = async (productId: string): Promise<SimilarAdItem[]> => {
           title: item.title ?? 'Premium Vehicle',
           year: item.year ? String(item.year) : '—',
           mileage: formatMileage(item),
-          price: item.price ?? 0,
+          price: resolveListingPriceAmount(item) ?? 0,
           currency: item.currency ?? 'AED',
           imageUrl: image,
           videoUrl: item.video ? ProductApi.withBase(item.video) : undefined,
@@ -476,7 +479,7 @@ export const mapProductDetailView = async (
     images: buildImages(dto, product),
     viewsCount: dto.views ?? 0,
     sharesCount: 0,
-    commentsCount: 0,
+    commentsCount: dto.commentCount ?? product.commentCount ?? 0,
     year: formatYear(dto),
     mileage: formatMileage(dto),
     specsLabel: formatSpecsLabel(dto),
@@ -508,7 +511,7 @@ export const mapProductDetailFromProduct = async (product: Product): Promise<Pro
     _id: product.id,
     title: product.title,
     description: product.description,
-    price: product.price,
+    price: product.productPrice,
     currency: product.currency,
     images: product.imageUrl ? [product.imageUrl] : [],
     video: product.videoUrl,

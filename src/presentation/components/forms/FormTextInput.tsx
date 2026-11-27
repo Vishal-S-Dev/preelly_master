@@ -14,7 +14,9 @@ interface Props {
 
 export const FormTextInput = memo<Props>(({ field, value, onChange }) => {
   const [focused, setFocused] = useState(false);
-  const { keyboardType, suffix, showCalendarIcon } = getTextInputConfig(field);
+  const { keyboardType, suffix, showCalendarIcon, isPhone } = getTextInputConfig(field) as ReturnType<
+    typeof getTextInputConfig
+  > & { isPhone?: boolean };
 
   return (
     <FormFieldWrapper label={field.fieldTitle} helperText="Description">
@@ -25,7 +27,11 @@ export const FormTextInput = memo<Props>(({ field, value, onChange }) => {
           placeholder={field.placeholder}
           placeholderTextColor={FORM_COLORS.placeholder}
           keyboardType={keyboardType}
-          onChangeText={text => onChange(field.fieldName, text)}
+          onChangeText={text =>
+            // Phone fields: digits only, plus an optional leading "+" (blocks pasted letters).
+            onChange(field.fieldName, isPhone ? text.replace(/(?!^\+)[^\d]/g, '') : text)
+          }
+          maxLength={isPhone ? 16 : undefined}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
         />

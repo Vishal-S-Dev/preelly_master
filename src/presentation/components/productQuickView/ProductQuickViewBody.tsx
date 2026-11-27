@@ -10,6 +10,7 @@ import Animated, {
   useAnimatedStyle,
 } from 'react-native-reanimated';
 import { useProductDetail } from '../../hooks/useProductDetail';
+import { useRequireAuth } from '../../hooks/useRequireAuth';
 import { Product } from '../../../domain/models/Product';
 import { RootStackParamList } from '../../navigation/types';
 import { ProductDescription } from '../productDetail/ProductDescription';
@@ -98,6 +99,8 @@ export const ProductQuickViewBody: React.FC<Props> = ({
     activeProduct,
   );
 
+  const { requireAuth } = useRequireAuth();
+
   // Closes the sheet before handing off to a full-screen route, matching the
   // onTitlePress → onOpenDetail flow in ProductQuickViewSheet.
   const navigateAndClose = useCallback(
@@ -124,7 +127,7 @@ export const ProductQuickViewBody: React.FC<Props> = ({
       <ProductStatsRow
         likesCount={activeProduct.likesCount}
         commentsCount={activeProduct.commentCount ?? 0}
-        sharesCount={activeProduct.commentCount ?? 0}
+        sharesCount={0}
         viewsCount={activeProduct.views ?? 0}
         isLiked={activeProduct.liked}
         isSaved={activeProduct.isSaved}
@@ -193,12 +196,16 @@ export const ProductQuickViewBody: React.FC<Props> = ({
         <SellerInfoCard
           seller={detail.seller}
           onViewAll={() =>
-            navigateAndClose(() =>
-              navigation?.navigate('OtherProfile', { userId: detail.seller.id }),
+            requireAuth('Please sign in to view this profile.', () =>
+              navigateAndClose(() =>
+                navigation?.navigate('OtherProfile', { userId: detail.seller.id }),
+              ),
             )
           }
           onPressSeller={sellerId =>
-            navigateAndClose(() => navigation?.navigate('OtherProfile', { userId: sellerId }))
+            requireAuth('Please sign in to view this profile.', () =>
+              navigateAndClose(() => navigation?.navigate('OtherProfile', { userId: sellerId })),
+            )
           }
         />
       </View>

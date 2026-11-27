@@ -1,6 +1,8 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, ScrollView, Text, View } from 'react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { BottomSheetModal } from '@gorhom/bottom-sheet';
+import axios from 'axios';
 import { useCreatePostStore } from '../../../store/createPostStore';
 import { CreatePostStackParamList } from '../../../types/createPost.types';
 import { createPostService } from '../../../services/createPost.service';
@@ -15,15 +17,42 @@ import { CreatePostFooter, CreatePostHeader } from '../../components/createPost/
 import { PhotoGrid } from '../../components/createPost/PhotoGrid';
 import { ReviewSection } from '../../components/createPost/ReviewSection';
 import { VideoPreview } from '../../components/createPost/VideoPreview';
+import {
+  VideoProcessingPhase,
+  VideoProcessingSheet,
+} from '../../components/createPost/VideoProcessingSheet';
 import { useCreatePostStyles } from '../../hooks/useCreatePostStyles';
 import { useDynamicForm } from '../../hooks/useDynamicForm';
+
+const POST_COPY = {
+  preparing: { title: 'Preparing your ad', message: 'Getting your listing ready to post…' },
+  uploading: { title: 'Posting your ad', message: 'Securely uploading your listing…' },
+  success: { title: 'Ad posted', message: 'Your listing has been posted successfully.' },
+};
+const POST_SECURE_NOTE = 'Your listing details are encrypted and kept secure.';
+const POST_ERROR_MESSAGE = "We couldn't post your ad. Please try again.";
 
 type Props = NativeStackScreenProps<CreatePostStackParamList, 'CreatePostPreviewStep'>;
 
 export const PreviewStepScreen: React.FC<Props> = ({ navigation }) => {
   const styles = useCreatePostStyles();
   const store = useCreatePostStore();
+  const processingSheetRef = useRef<BottomSheetModal>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  // Bumped on every start/cancel so a late callback from a superseded request (e.g. Cancel
+  // pressed right as the response was landing) can recognize it's stale and no-op instead of
+  // resetting state or navigating a second time.
+  const requestIdRef = useRef(0);
+  const [processingPhase, setProcessingPhase] = useState<VideoProcessingPhase>('preparing');
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [publishing, setPublishing] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      uploadAbortRef.current?.abort();
+    };
+  }, []);
+
   const formCategoryId =
     store.dynamicFormCategoryId ?? resolveDynamicFormCategoryId(store.subcategoryId, store.categoryId);
   const { data: formData } = useDynamicForm(formCategoryId);
@@ -72,22 +101,66 @@ export const PreviewStepScreen: React.FC<Props> = ({ navigation }) => {
       return;
     }
 
+    const requestId = ++requestIdRef.current;
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
     setPublishing(true);
+    setProcessingPhase('preparing');
+    setUploadProgress(0);
+    processingSheetRef.current?.present();
+
+    let lastReportedPct = -1;
     try {
-      const result = await createPostService.publishListing(draft, { formFields });
+      const result = await createPostService.publishListing(draft, {
+        formFields,
+        signal: controller.signal,
+        onUploadProgress: event => {
+          if (requestId !== requestIdRef.current) return;
+          const total = event.total ?? 0;
+          const pct = total > 0 ? Math.round((event.loaded / total) * 100) : 0;
+          if (pct === lastReportedPct) return;
+          lastReportedPct = pct;
+          setProcessingPhase(prev => (prev === 'preparing' ? 'uploading' : prev));
+          setUploadProgress(pct);
+        },
+      });
+      if (requestId !== requestIdRef.current) return;
+      uploadAbortRef.current = null;
+      setProcessingPhase('success');
+      setUploadProgress(100);
       const priceNum = Number(String(listingPrice).replace(/[^\d.]/g, '')) || 0;
       const listing = buildCheckoutListingSnapshot(draft, result?.id, priceNum);
       store.reset();
-      navigation.replace('CreatePostPlaceAnAd', {
-        productId: result?.id,
-        listing,
-      });
+      setTimeout(() => {
+        if (requestId !== requestIdRef.current) return;
+        processingSheetRef.current?.dismiss();
+        navigation.replace('CreatePostPlaceAnAd', {
+          productId: result?.id,
+          listing,
+        });
+      }, 700);
     } catch (e) {
-      Alert.alert('Post failed', e instanceof Error ? e.message : 'Please try again.');
-    } finally {
+      if (requestId !== requestIdRef.current) return;
+      uploadAbortRef.current = null;
+      const wasCancelled = axios.isCancel(e) || (e instanceof Error && e.name === 'AbortError');
+      if (wasCancelled) {
+        setPublishing(false);
+        return;
+      }
+      setProcessingPhase('error');
       setPublishing(false);
     }
   }, [formFields, navigation, store]);
+
+  const onCancelPublishing = useCallback(() => {
+    requestIdRef.current += 1;
+    uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
+    processingSheetRef.current?.dismiss();
+    setProcessingPhase('preparing');
+    setUploadProgress(0);
+    setPublishing(false);
+  }, []);
 
   return (
     <View style={styles.screen}>
@@ -120,8 +193,18 @@ export const PreviewStepScreen: React.FC<Props> = ({ navigation }) => {
         step={5}
         total={5}
         onNext={onPublish}
-        nextLabel={publishing ? 'Posting...' : 'Post Ad'}
+        nextLabel="Post Ad"
         disabled={publishing}
+      />
+      <VideoProcessingSheet
+        ref={processingSheetRef}
+        phase={processingPhase}
+        progress={uploadProgress}
+        errorMessage={POST_ERROR_MESSAGE}
+        onCancel={onCancelPublishing}
+        onRetry={onPublish}
+        copyOverrides={POST_COPY}
+        secureNoteText={POST_SECURE_NOTE}
       />
     </View>
   );

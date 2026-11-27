@@ -169,13 +169,34 @@ export const OfferAcceptedBubble: React.FC<{
   selfAvatar: string;
   showProceed?: boolean;
   onProceed?: () => void;
-}> = ({ text, isSelf, otherAvatar, selfAvatar, showProceed, onProceed }) => (
+  /** Seller-only: cancel this accepted offer, releasing the product hold. */
+  showCancel?: boolean;
+  onCancel?: () => void;
+  cancelling?: boolean;
+}> = ({
+  text,
+  isSelf,
+  otherAvatar,
+  selfAvatar,
+  showProceed,
+  onProceed,
+  showCancel,
+  onCancel,
+  cancelling,
+}) => (
   <Row isSelf={isSelf} avatarUri={isSelf ? selfAvatar : otherAvatar}>
     <View style={styles.acceptCard}>
       <Text style={styles.acceptText}>{text}</Text>
       {showProceed ? (
         <Pressable style={styles.proceedBtn} onPress={onProceed}>
           <Text style={styles.proceedBtnText}>Proceed to cart</Text>
+        </Pressable>
+      ) : null}
+      {showCancel ? (
+        <Pressable style={styles.cancelOfferBtn} onPress={onCancel} disabled={cancelling}>
+          <Text style={styles.cancelOfferBtnText}>
+            {cancelling ? 'Cancelling…' : 'Cancel Offer'}
+          </Text>
         </Pressable>
       ) : null}
     </View>
@@ -534,6 +555,20 @@ const styles = StyleSheet.create({
   },
   proceedBtnText: {
     color: '#FFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  cancelOfferBtn: {
+    marginTop: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    backgroundColor: '#FFF',
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  cancelOfferBtnText: {
+    color: '#DC2626',
     fontSize: 14,
     fontWeight: '700',
   },

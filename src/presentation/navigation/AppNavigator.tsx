@@ -1,8 +1,7 @@
-import { NavigationContainer } from '@react-navigation/native';
+import { NavigationContainer, useRoute } from '@react-navigation/native';
 import { BottomTabBarProps, createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React from 'react';
-import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { LoginScreen } from '../screens/auth/LoginScreen';
 import { AuthLinkEmailScreen } from '../screens/auth/AuthLinkEmailScreen';
 import { AuthLinkPhoneScreen } from '../screens/auth/AuthLinkPhoneScreen';
@@ -17,12 +16,15 @@ import { BookmarkScreen } from '../screens/bookmark/BookmarkScreen';
 import { BookmarkGroupListingScreen } from '../screens/bookmark/BookmarkGroupListingScreen';
 import { ExpandableCapsuleTabBar } from '../components/navigation/ExpandableCapsuleTabBar';
 import { TabBarExpansionProvider } from '../context/TabBarExpansionContext';
+import { StandaloneTabMenu } from '../components/navigation/StandaloneTabMenu';
+import { renderMainTabIcon, useMainTabGuards, useProfileAvatarUri } from './mainTabConfig';
 import { ChatNavigator } from './ChatNavigator';
 import { ChatThreadScreen } from '../screens/chat/ChatThreadScreen';
 import { ProductDetailScreen } from '../screens/product/ProductDetailScreen';
 import { ProductImageGalleryScreen } from '../screens/product/ProductImageGalleryScreen';
 import { ProductImageViewerScreen } from '../screens/product/ProductImageViewerScreen';
 import { EditProductScreen } from '../screens/product/EditProductScreen';
+import { AdInsightScreen } from '../screens/adInsight/AdInsightScreen';
 import { EditProductFlowScreen } from '../screens/product/edit/screens/EditProductFlowScreen';
 import { CreatePostNavigator } from './CreatePostNavigator';
 import { ProfileEditScreen } from '../screens/profile/edit/ProfileEditScreen';
@@ -32,9 +34,7 @@ import { navigationRef } from './navigationRef';
 import { MainTabParamList, RootStackParamList } from './types';
 import { useAppSelector } from '../hooks/useRedux';
 import { useAppTheme } from '../hooks/useAppTheme';
-import { Alert, Image, Platform } from 'react-native';
-import { getDisplayAvatarUri } from '../../utils/mediaUrl';
-import { isPhoneVerifiedUser } from '../../utils/authJourneyUtils';
+import { Platform } from 'react-native';
 import { flushPendingNotificationNavigation } from '../../services/notification/notificationNavigation';
 import { UserProfileScreen } from '../screens/profile/UserProfileScreen.tsx';
 import { UserConnectionsScreen } from '../screens/profile/UserConnectionsScreen';
@@ -62,36 +62,37 @@ import { PaymentFailedScreen } from '../screens/payment/PaymentFailedScreen';
 import { PaymentPendingScreen } from '../screens/payment/PaymentPendingScreen';
 import { PaymentCancelledScreen } from '../screens/payment/PaymentCancelledScreen';
 import { PaymentHistoryScreen } from '../screens/payment/PaymentHistoryScreen';
+import { SubscriptionPlanScreen } from '../screens/subscription/SubscriptionPlanScreen';
+import { SubscriptionPackagesScreen } from '../screens/subscription/SubscriptionPackagesScreen';
+import { SubscriptionCheckoutScreen } from '../screens/subscription/SubscriptionCheckoutScreen';
+import { SubscriptionBoostScreen } from '../screens/subscription/SubscriptionBoostScreen';
+import { OrderDeliveryScreen } from '../screens/delivery/OrderDeliveryScreen';
+import { MoveToWarehouseScreen } from '../screens/warehouse/MoveToWarehouseScreen';
+import { WarehouseBookingScreen } from '../screens/warehouse/WarehouseBookingScreen';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-const TAB_ICONS: Record<string, string> = {
-  Home: 'home-variant',
-  Bookmark: 'bookmark-outline',
-  Create: 'plus-circle-outline',
-  Chat: 'message-text-outline',
-  Profile: 'account-circle-outline',
-};
-
-const getTabIcon =
-  (routeName: string) =>
-  ({ color, size, focused }: { color: string; size: number; focused: boolean }) => (
-    <Icon
-      name={focused ? TAB_ICONS[routeName].replace('-outline', '') : TAB_ICONS[routeName]}
-      color={color}
-      size={size}
-    />
+/** Profile reel feed is a root-stack screen (outside MainTabs), so it draws its own nav menu. */
+const UserFeedWithMenu: React.FC = () => {
+  const currentUserId = useAppSelector(state => state.auth.user?.id);
+  const feedUserId = (useRoute().params as { userId?: string } | undefined)?.userId;
+  // Highlight Profile only for your own profile's reels (not another seller's).
+  const ownFeed = Boolean(currentUserId && feedUserId === currentUserId);
+  return (
+    <TabBarExpansionProvider>
+      <UserFeedScreen />
+      <StandaloneTabMenu activeTab={ownFeed ? 'Profile' : undefined} />
+    </TabBarExpansionProvider>
   );
+};
 
 const renderCapsuleTabBar = (props: BottomTabBarProps) => <ExpandableCapsuleTabBar {...props} />;
 
 const MainTabs: React.FC = () => {
   const theme = useAppTheme();
-  const authUser = useAppSelector(state => state.auth.user);
-  const profileAvatarUri = authUser?.avatar
-    ? getDisplayAvatarUri(authUser.avatar, authUser.name)
-    : null;
+  const profileAvatarUri = useProfileAvatarUri();
+  const { allowTab, openCreate } = useMainTabGuards();
 
   return (
     <TabBarExpansionProvider>
@@ -115,54 +116,54 @@ const MainTabs: React.FC = () => {
             paddingBottom: Platform.OS === 'ios' ? 20 : 8,
           },
           tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
-          tabBarIcon: ({ color, size, focused }) => {
-            if (route.name === 'Profile' && profileAvatarUri) {
-              return (
-                <Image
-                  key={profileAvatarUri}
-                  source={{ uri: profileAvatarUri }}
-                  style={{
-                    width: size + 4,
-                    height: size + 4,
-                    borderRadius: (size + 4) / 2,
-                    borderWidth: focused ? 2 : 1,
-                    borderColor: focused ? theme.primary : theme.subText,
-                  }}
-                />
-              );
-            }
-            return getTabIcon(route.name)({ color, size, focused });
-          },
+          tabBarIcon: ({ color, size, focused }) =>
+            renderMainTabIcon(route.name, { color, size, focused }, profileAvatarUri, theme),
         })}
       >
         <Tab.Screen name="Home" component={HomeScreen} />
-        <Tab.Screen name="Bookmark" component={BookmarkScreen} />
+        <Tab.Screen
+          name="Bookmark"
+          component={BookmarkScreen}
+          listeners={{
+            tabPress: e => {
+              if (!allowTab('Bookmark')) {
+                e.preventDefault();
+              }
+            },
+          }}
+        />
         <Tab.Screen
           name="Create"
           component={CreateScreen}
           listeners={({ navigation }) => ({
             tabPress: e => {
               e.preventDefault();
-              if (authUser && !isPhoneVerifiedUser(authUser)) {
-                Alert.alert(
-                  'Verify Mobile Number',
-                  'Please verify your mobile number before posting an ad.',
-                  [
-                    { text: 'Cancel', style: 'cancel' },
-                    {
-                      text: 'Verify Now',
-                      onPress: () => navigation.getParent()?.navigate('SetNewMobile'),
-                    },
-                  ],
-                );
-                return;
-              }
-              navigation.getParent()?.navigate('CreatePost');
+              openCreate(screen => navigation.getParent()?.navigate(screen));
             },
           })}
         />
-        <Tab.Screen name="Chat" component={ChatNavigator} />
-        <Tab.Screen name="Profile" component={ProfileScreen} />
+        <Tab.Screen
+          name="Chat"
+          component={ChatNavigator}
+          listeners={{
+            tabPress: e => {
+              if (!allowTab('Chat')) {
+                e.preventDefault();
+              }
+            },
+          }}
+        />
+        <Tab.Screen
+          name="Profile"
+          component={ProfileScreen}
+          listeners={{
+            tabPress: e => {
+              if (!allowTab('Profile')) {
+                e.preventDefault();
+              }
+            },
+          }}
+        />
       </Tab.Navigator>
     </TabBarExpansionProvider>
   );
@@ -256,6 +257,11 @@ export const AppNavigator: React.FC = () => {
               options={{ animation: 'slide_from_right' }}
             />
             <Stack.Screen
+              name="AdInsight"
+              component={AdInsightScreen}
+              options={{ animation: 'slide_from_right' }}
+            />
+            <Stack.Screen
               name="EditProductFlow"
               component={EditProductFlowScreen}
               options={{
@@ -320,7 +326,7 @@ export const AppNavigator: React.FC = () => {
             />
             <Stack.Screen
               name="UserFeed"
-              component={UserFeedScreen}
+              component={UserFeedWithMenu}
               options={{ animation: 'fade' }}
             />
             <Stack.Screen
@@ -432,6 +438,41 @@ export const AppNavigator: React.FC = () => {
               name="PaymentHistory"
               component={PaymentHistoryScreen}
               options={{ animation: 'slide_from_right' }}
+            />
+            <Stack.Screen
+              name="SubscriptionPlan"
+              component={SubscriptionPlanScreen}
+              options={{ animation: 'slide_from_right' }}
+            />
+            <Stack.Screen
+              name="SubscriptionPackages"
+              component={SubscriptionPackagesScreen}
+              options={{ animation: 'slide_from_right' }}
+            />
+            <Stack.Screen
+              name="SubscriptionCheckout"
+              component={SubscriptionCheckoutScreen}
+              options={{ animation: 'slide_from_right' }}
+            />
+            <Stack.Screen
+              name="SubscriptionBoost"
+              component={SubscriptionBoostScreen}
+              options={{ animation: 'slide_from_right' }}
+            />
+            <Stack.Screen
+              name="OrderDelivery"
+              component={OrderDeliveryScreen}
+              options={{ animation: 'slide_from_right' }}
+            />
+            <Stack.Screen
+              name="MoveToWarehouse"
+              component={MoveToWarehouseScreen}
+              options={{ animation: 'slide_from_right' }}
+            />
+            <Stack.Screen
+              name="WarehouseBooking"
+              component={WarehouseBookingScreen}
+              options={{ animation: 'slide_from_right', gestureEnabled: false }}
             />
             <Stack.Screen
               name="BookmarkGroupListing"

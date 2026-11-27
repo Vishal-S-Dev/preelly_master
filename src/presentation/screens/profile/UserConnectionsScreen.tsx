@@ -22,6 +22,7 @@ import { UserConnectionListing } from '../../../types/profile.types';
 import { profileService } from '../../../services/profile.service';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import { useAppSelector } from '../../hooks/useRedux';
+import { useRequireAuth } from '../../hooks/useRequireAuth';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'UserConnections'>;
 
@@ -67,11 +68,15 @@ export const UserConnectionsScreen: React.FC<Props> = ({ navigation, route }) =>
     setRefreshing(false);
   }, [fetchList]);
 
+  const { requireAuth } = useRequireAuth();
+
   const openProfile = useCallback(
     (targetUserId: string) => {
-      navigation.push('OtherProfile', { userId: targetUserId });
+      requireAuth('Please sign in to view this profile.', () =>
+        navigation.push('OtherProfile', { userId: targetUserId }),
+      );
     },
-    [navigation],
+    [navigation, requireAuth],
   );
 
   const handleFollow = useCallback(

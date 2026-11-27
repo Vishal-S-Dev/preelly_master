@@ -16,6 +16,7 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { SimilarAdItem } from '../../../types/product.types';
+import { formatResolvedListingPrice } from '../../../utils/listingPrice';
 
 interface Props {
   item: SimilarAdItem;
@@ -46,7 +47,7 @@ export const SimilarAdCard = memo<Props>(({ item, onPress, isVisible = false }) 
 
   const cardWidth = useMemo(() => width * 0.48, [width]);
   const cardHeight = useMemo(() => cardWidth * 1.60, [cardWidth]);
-  const priceLabel = `${item.currency} ${item.price.toLocaleString()}`;
+  const priceLabel = formatResolvedListingPrice(item.price, item.currency);
   const availabilityStyle = useMemo(
     () => resolveAvailabilityStyle(item.availability ?? 'Available'),
     [item.availability],

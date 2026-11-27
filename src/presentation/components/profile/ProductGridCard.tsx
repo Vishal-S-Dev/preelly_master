@@ -8,6 +8,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { ProfileProductGridItem } from '../../../types/profile.types';
 import { LISTING_STATUS_TONE_STYLES, resolveListingStatusBadge } from '../../../utils/listingStatusBadge';
+import { formatResolvedListingPrice } from '../../../utils/listingPrice';
 import { useProfileStyles } from '../../hooks/useProfileStyles';
 
 interface Props {
@@ -32,7 +33,7 @@ export const ProductGridCard = memo<Props>(({ item, onPress }) => {
     transform: [{ scale: scale.value }],
   }));
 
-  const priceLabel = `${item.currency} ${item.price.toLocaleString()}`;
+  const priceLabel = formatResolvedListingPrice(item.price, item.currency);
   const statusBadge = resolveListingStatusBadge(item);
 
   return (

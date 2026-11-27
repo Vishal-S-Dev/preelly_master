@@ -2,12 +2,14 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Dimensions,
   FlatList,
+  LayoutChangeEvent,
   ListRenderItem,
   Pressable,
+  StatusBar,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
   ViewToken,
 } from 'react-native';
@@ -38,8 +40,6 @@ import { RootStackParamList } from '../../navigation/types';
 import { likeProduct, saveProduct } from '../../redux/slices/productSlice';
 import { CheckoutListingSnapshot } from '../../../types/checkout.types';
 
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
-
 const VIEWABILITY_CONFIG = {
   minimumViewTime: 200,
   itemVisiblePercentThreshold: 80,
@@ -57,8 +57,8 @@ const buildCheckoutListingSnapshot = (product: Product): CheckoutListingSnapshot
   year: product.year,
   mileage:
     typeof product.mileage === 'number' ? `${product.mileage.toLocaleString('en-US')} km` : undefined,
-  priceLabel: `${product.currency} ${product.price.toLocaleString()}`,
-  priceValue: product.price,
+  priceLabel: `${product.currency} ${product.productPrice.toLocaleString()}`,
+  priceValue: product.productPrice,
 });
 
 type UserFeedRoute = RouteProp<RootStackParamList, 'UserFeed'>;
@@ -67,6 +67,17 @@ export const UserFeedScreen: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<UserFeedRoute>();
   const insets = useSafeAreaInsets();
+  // `useWindowDimensions` only seeds an initial value — it can still misreport the real usable
+  // height on some Android OEM builds once translucent system bars are involved (observed: a
+  // sliver of the next reel remained visible just above the 3-button nav bar even after
+  // switching from a one-time `Dimensions.get` snapshot to this hook). Measuring the actual
+  // rendered container via `onLayout` sidesteps every OS/OEM inconsistency in how bar insets get
+  // reported, since it's the real pixel height regardless of how it got there.
+  const { height: windowHeight } = useWindowDimensions();
+  const [screenHeight, setScreenHeight] = useState(windowHeight);
+  const onListWrapperLayout = useCallback((event: LayoutChangeEvent) => {
+    setScreenHeight(event.nativeEvent.layout.height);
+  }, []);
   const dispatch = useAppDispatch();
   const { openShare } = useShareSheet();
   const { openProductChatFromListing, openingChat } = useProductChatInit();
@@ -261,6 +272,10 @@ export const UserFeedScreen: React.FC = () => {
       }
 
       if (action === 'edit') {
+        if (product.isSold) {
+          Alert.alert('Sold Product', 'Sold Product cannot edit');
+          return;
+        }
         navigation.navigate('EditProduct', { productId: product.id, product });
         return;
       }
@@ -360,30 +375,31 @@ export const UserFeedScreen: React.FC = () => {
         return;
       }
 
-      const labels: Record<string, string> = {
-        insight: 'See Insight',
-      };
+      if (action === 'insight') {
+        navigation.navigate('AdInsight', { productId: product.id, product });
+        return;
+      }
 
-      Alert.alert(
-        labels[action] ?? 'Listing action',
-        'This action will be available in a future update.',
-      );
+      Alert.alert('Listing action', 'This action will be available in a future update.');
     },
     [applySoldResult, navigation, removeProduct],
   );
 
-  const onScrollToIndexFailed = useCallback((info: { index: number }) => {
-    flatListRef.current?.scrollToOffset({
-      offset: info.index * SCREEN_HEIGHT,
-      animated: false,
-    });
-  }, []);
+  const onScrollToIndexFailed = useCallback(
+    (info: { index: number }) => {
+      flatListRef.current?.scrollToOffset({
+        offset: info.index * screenHeight,
+        animated: false,
+      });
+    },
+    [screenHeight],
+  );
 
   const renderItem: ListRenderItem<Product> = useCallback(
     ({ item, index }) => {
       const ownItem = isOwnProduct(item);
       return (
-        <View style={styles.page}>
+        <View style={[styles.page, { height: screenHeight }]}>
           <ReelCard
             product={item}
             isActive={index === activeIndex}
@@ -424,6 +440,7 @@ export const UserFeedScreen: React.FC = () => {
       isOwnProduct,
       muted,
       navigation,
+      screenHeight,
       togglePause,
     ],
   );
@@ -431,10 +448,10 @@ export const UserFeedScreen: React.FC = () => {
   const getItemLayout = useCallback(
     (_: ArrayLike<Product> | null | undefined, index: number) => ({
       index,
-      length: SCREEN_HEIGHT,
-      offset: SCREEN_HEIGHT * index,
+      length: screenHeight,
+      offset: screenHeight * index,
     }),
-    [],
+    [screenHeight],
   );
 
   const listEmpty = useMemo(() => {
@@ -464,6 +481,9 @@ export const UserFeedScreen: React.FC = () => {
   return (
     <ReelPlaybackProvider value={isPlaybackAllowed}>
       <View style={styles.container}>
+        {/* See FeedScreen.tsx for why this is forced explicitly rather than left to StatusBar's
+            prop-stack revert behavior, which some Android OEM builds handle inconsistently. */}
+        <StatusBar translucent backgroundColor="transparent" barStyle="light-content" />
         <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
           <Pressable onPress={() => navigation.goBack()} style={styles.headerBtn} hitSlop={10}>
             <Icon name="arrow-left" size={24} color="#fff" />
@@ -473,34 +493,37 @@ export const UserFeedScreen: React.FC = () => {
           </Pressable>
         </View>
 
-        <FlatList
-          ref={flatListRef}
-          data={products}
-          keyExtractor={item => item.id}
-          renderItem={renderItem}
-          pagingEnabled
-          snapToInterval={SCREEN_HEIGHT}
-          decelerationRate="fast"
-          getItemLayout={getItemLayout}
-          initialScrollIndex={
-            products.length > 0 ? Math.min(initialScrollIndex, products.length - 1) : undefined
-          }
-          windowSize={3}
-          initialNumToRender={3}
-          maxToRenderPerBatch={2}
-          // NOT removeClippedSubviews: see FeedScreen.tsx — orphans RNGH's tap recognizer on
-          // the reel you just swiped to.
-          viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs}
-          onEndReached={onLoadMore}
-          onEndReachedThreshold={0.7}
-          onScrollToIndexFailed={onScrollToIndexFailed}
-          // Instagram/TikTok-style chrome collapse: starting a scroll on the video feed closes
-          // the floating nav capsule if the user had it expanded.
-          onScrollBeginDrag={collapseTabBar}
-          ListEmptyComponent={listEmpty}
-          ListFooterComponent={loadingMore && products.length > 0 ? <Loader /> : null}
-          showsVerticalScrollIndicator={false}
-        />
+        <View style={styles.listWrapper} onLayout={onListWrapperLayout}>
+          <FlatList
+            ref={flatListRef}
+            style={styles.listWrapper}
+            data={products}
+            keyExtractor={item => item.id}
+            renderItem={renderItem}
+            pagingEnabled
+            snapToInterval={screenHeight}
+            decelerationRate="fast"
+            getItemLayout={getItemLayout}
+            initialScrollIndex={
+              products.length > 0 ? Math.min(initialScrollIndex, products.length - 1) : undefined
+            }
+            windowSize={3}
+            initialNumToRender={3}
+            maxToRenderPerBatch={2}
+            // NOT removeClippedSubviews: see FeedScreen.tsx — orphans RNGH's tap recognizer on
+            // the reel you just swiped to.
+            viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs}
+            onEndReached={onLoadMore}
+            onEndReachedThreshold={0.7}
+            onScrollToIndexFailed={onScrollToIndexFailed}
+            // Instagram/TikTok-style chrome collapse: starting a scroll on the video feed closes
+            // the floating nav capsule if the user had it expanded.
+            onScrollBeginDrag={collapseTabBar}
+            ListEmptyComponent={listEmpty}
+            ListFooterComponent={loadingMore && products.length > 0 ? <Loader /> : null}
+            showsVerticalScrollIndicator={false}
+          />
+        </View>
 
         <ProductQuickViewSheet
           ref={quickViewRef}
@@ -537,7 +560,9 @@ export const UserFeedScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#000' },
-  page: { height: SCREEN_HEIGHT },
+  listWrapper: { flex: 1 },
+  // `height` is applied inline (see `renderItem`) from the live `useWindowDimensions()` value.
+  page: {},
   header: {
     position: 'absolute',
     top: 0,

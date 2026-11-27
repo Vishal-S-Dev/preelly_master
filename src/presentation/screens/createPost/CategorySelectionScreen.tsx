@@ -7,6 +7,8 @@ import { Category } from '../../../types/category.types';
 import { CreatePostStackParamList } from '../../../types/createPost.types';
 import { categoryHasChildren } from '../../../utils/categoryHasChildren';
 import { CategoryGridCard } from '../../components/createPost/CategoryGridCard';
+import { MoveToWarehousePromo } from '../../components/createPost/MoveToWarehousePromo';
+import { navigateRoot } from '../../navigation/navigationRef';
 import { CreatePostHeader } from '../../components/createPost/StepIndicator';
 import { useCategories } from '../../hooks/useCategories';
 import { useCreatePostStyles } from '../../hooks/useCreatePostStyles';
@@ -101,6 +103,15 @@ export const CategorySelectionScreen: React.FC<Props> = ({ navigation }) => {
               </Animated.View>
             ))}
           </View>
+        ) : null}
+        {/* Move to Warehouse — a separate storage booking flow, never the post-ad
+            steps (web PostAdPage → MoveToWarehousePromo). */}
+        {!isLoading ? (
+          <MoveToWarehousePromo
+            onMove={() =>
+              navigateRoot('MoveToWarehouse', categoryId ? { rootCategoryId: categoryId } : undefined)
+            }
+          />
         ) : null}
       </ScrollView>
     </View>

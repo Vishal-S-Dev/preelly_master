@@ -5,8 +5,7 @@ import {
   PaymentInvoice,
   PaymentStatus,
   PaymentTransaction,
-} from './payment.types';
-import { getDevCcavenueInitiateOverrides } from '../constants/ccavenueEnv';
+} from '../types/payment.types';
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -102,63 +101,22 @@ export const mapPaymentInitiateResponse = (
   payload: unknown,
 ): PaymentInitiateResponse => {
   const source = unwrapData(payload);
-  const accessCode = pickString(source, [
-    'accessCode',
-    'access_code',
-    'accesscode',
-  ]);
-  const encRequest = pickString(source, [
-    'encRequest',
-    'enc_request',
-    'encryptedRequest',
-    'encrypted_request',
-  ]);
-  const orderId = pickString(source, [
-    'orderId',
-    'order_id',
-    'orderNo',
-    'order_no',
-    'trackingId',
-    'tracking_id',
-    'id',
-  ]);
-  const paymentUrl = pickString(source, [
-    'paymentUrl',
-    'payment_url',
-    'ccavenueUrl',
-    'ccavenue_url',
-    'gatewayUrl',
-    'gateway_url',
-    'url',
-  ]);
+  const orderId = pickString(source, ['orderId', 'order_id']);
+  const paymentUrl = pickString(source, ['paymentUrl', 'payment_url']);
+  const encRequest = pickString(source, ['encRequest', 'enc_request']);
+  const accessCode = pickString(source, ['accessCode', 'access_code']);
 
-  if (!accessCode || !encRequest || !orderId || !paymentUrl) {
-    throw new Error(
-      'Payment initiate response is missing required CCAvenue fields.',
-    );
+  if (!orderId || !paymentUrl || !/^https?:\/\//i.test(paymentUrl)) {
+    throw new Error('Invalid payment session from server. Please try again.');
   }
 
   return {
-    accessCode,
-    encRequest,
-    merchantId: pickString(source, ['merchantId', 'merchant_id', 'merchant']),
+    gateway: encRequest && accessCode ? 'ccavenue' : 'network',
+    ...(encRequest && accessCode ? { encRequest, accessCode } : {}),
     orderId,
     amount: pickNumber(source, ['amount', 'totalAmount', 'total_amount']),
     currency: pickString(source, ['currency', 'currencyCode']) ?? 'AED',
     paymentUrl,
-    redirectUrl: pickString(source, [
-      'redirectUrl',
-      'redirect_url',
-      'successUrl',
-      'success_url',
-    ]),
-    cancelUrl: pickString(source, ['cancelUrl', 'cancel_url']),
-    callbackUrl: pickString(source, [
-      'callbackUrl',
-      'callback_url',
-      'returnUrl',
-      'return_url',
-    ]),
     raw: source,
   };
 };
@@ -222,7 +180,7 @@ export const mapPaymentTransaction = (payload: unknown): PaymentTransaction => {
     amount: pickNumber(source, ['amount', 'totalAmount', 'total_amount']) ?? 0,
     currency: pickString(source, ['currency', 'currencyCode']) ?? 'AED',
     status: normalizePaymentStatus(
-      pickString(source, ['status', 'paymentStatus', 'payment_status', 'orderStatus']),
+      pickString(source, ['orderStatus', 'status', 'paymentStatus', 'payment_status']),
     ),
     paymentMethod: pickString(source, [
       'paymentMethod',
@@ -231,13 +189,17 @@ export const mapPaymentTransaction = (payload: unknown): PaymentTransaction => {
       'payment_mode',
       'cardName',
     ]),
-    packageName: pickString(source, ['packageName', 'package_name', 'title']),
+    packageName:
+      pickString(source, ['packageName', 'package_name', 'title']) ??
+      // Move to Warehouse storage payment (paymentType 4): name it after the stored item.
+      pickString((source.warehouseBooking ?? {}) as Record<string, unknown>, ['itemName', 'bookingRef']),
     productId: pickString(source, ['productId', 'product_id']),
     packageId: pickString(source, ['packageId', 'package_id']),
     invoice: mapInvoice(source),
     createdAt: pickString(source, ['createdAt', 'created_at', 'paidAt', 'date']),
     updatedAt: pickString(source, ['updatedAt', 'updated_at']),
     failureReason: pickString(source, [
+      'failureMessage',
       'failureReason',
       'failure_reason',
       'errorMessage',
@@ -290,9 +252,7 @@ export const mapPaymentHistoryPage = (
 export const buildInitiateBody = (
   input: PaymentInitiateRequest,
 ): Record<string, string> => {
-  const body: Record<string, string> = {
-    ...getDevCcavenueInitiateOverrides(),
-  };
+  const body: Record<string, string> = {};
   if (input.productId?.trim()) {
     body.productId = input.productId.trim();
   }
@@ -308,6 +268,25 @@ export const buildInitiateBody = (
   return body;
 };
 
+const IGNORED_WEBVIEW_URL_PREFIXES = ['about:', 'data:', 'blob:'];
+
+/**
+ * Backend return/cancel endpoints N-Genius sends the shopper back to:
+ *   {BASE_URL}/api/payment/network/return/:orderId?ref=…
+ *   {BASE_URL}/api/payment/network/cancel/:orderId
+ * The API verifies the order with N-Genius there, then 302s to the website
+ * result page. The WebView lets these load so the server records the outcome.
+ */
+export const isGatewayReturnUrl = (url: string): boolean => {
+  const lower = url.toLowerCase();
+  return (
+    lower.includes('/api/payment/network/return/') ||
+    lower.includes('/api/payment/network/cancel/') ||
+    // Backend still on CCAvenue: it posts the encrypted response here.
+    lower.includes('/api/payment/ccavenue/callback')
+  );
+};
+
 const escapeHtmlAttr = (value: string): string =>
   value
     .replace(/&/g, '&amp;')
@@ -316,27 +295,15 @@ const escapeHtmlAttr = (value: string): string =>
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
 
-/** Origin-only base URL for HTML WebView (query strings in baseUrl break iOS WKWebView). */
-export const resolveCcavenueHtmlBaseUrl = (paymentUrl: string): string => {
-  // Use about:blank so WKWebView does NOT attempt a network connection for the
-  // initial HTML document. Form action stays an absolute https://secure.ccavenue.ae URL.
-  // A remote baseUrl (e.g. https://secure.ccavenue.ae/) can surface NSURLErrorDomain -1004
-  // before the form even posts.
-  void paymentUrl;
-  return 'about:blank';
-};
-
 /**
- * Auto-submit HTML form — same approach as web CartCheckoutPage.
- * This is the production-safe path for React Native WebView (iOS does not
- * reliably support source={{ method: 'POST', body }}).
+ * CCAvenue: auto-submitting form POST (encRequest + access_code) — the same
+ * hidden form the website uses. iOS WKWebView does not reliably send a POST
+ * body via `source={{ method: 'POST' }}`, so the form is rendered as HTML.
  */
-export const buildCcavenueCheckoutHtml = (
-  session: PaymentInitiateResponse,
-): string => {
+export const buildCcavenueCheckoutHtml = (session: PaymentInitiateResponse): string => {
   const action = escapeHtmlAttr(session.paymentUrl);
-  const enc = escapeHtmlAttr(session.encRequest);
-  const access = escapeHtmlAttr(session.accessCode);
+  const enc = escapeHtmlAttr(session.encRequest ?? '');
+  const access = escapeHtmlAttr(session.accessCode ?? '');
   return `<!DOCTYPE html>
 <html>
   <head>
@@ -358,68 +325,71 @@ export const buildCcavenueCheckoutHtml = (
       <div class="spinner"></div>
       <p>Redirecting to secure payment…</p>
     </div>
-    <form id="nonseamless" method="post" action="${action}">
-      <input type="hidden" name="encRequest" id="encRequest" value="${enc}" />
-      <input type="hidden" name="access_code" id="access_code" value="${access}" />
+    <form id="gateway" method="post" action="${action}">
+      <input type="hidden" name="encRequest" value="${enc}" />
+      <input type="hidden" name="access_code" value="${access}" />
     </form>
     <script>
       (function () {
+        var sent = false;
         function submitForm() {
-          var form = document.getElementById('nonseamless');
-          if (form) { form.submit(); }
+          if (sent) { return; }
+          var form = document.getElementById('gateway');
+          if (form) { sent = true; form.submit(); }
         }
         if (document.readyState === 'loading') {
           document.addEventListener('DOMContentLoaded', submitForm);
         } else {
           submitForm();
         }
-        setTimeout(submitForm, 250);
       })();
     </script>
   </body>
 </html>`;
 };
 
-/** Native POST source — Android fallback only; iOS WKWebView often ignores body. */
-export const buildCcavenueWebViewSource = (session: PaymentInitiateResponse) => {
-  const body = [
-    `encRequest=${encodeURIComponent(session.encRequest)}`,
-    `access_code=${encodeURIComponent(session.accessCode)}`,
-  ].join('&');
-
-  return {
-    uri: session.paymentUrl,
-    method: 'POST' as const,
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body,
-  };
-};
-
-const IGNORED_WEBVIEW_URL_PREFIXES = ['about:', 'data:', 'blob:'];
-
-export const isCcavenueGatewayUrl = (url: string): boolean => {
-  const lower = url.toLowerCase();
-  return lower.includes('ccavenue') || lower.includes('secure.ccavenue');
-};
-
-/** True only for post-payment callback / result URLs (not the gateway entry page). */
-export const isPaymentCompletionUrl = (url: string): boolean => {
+/**
+ * Website result pages the API redirects to after verifying
+ * ({FRONTEND_URL}/post-ad|cart|subscription/payment/success|failure?orderId=…).
+ * The app never renders these — it stops the WebView and shows its own result.
+ */
+export const isPaymentResultPageUrl = (url: string): boolean => {
   const lower = url.toLowerCase();
   if (IGNORED_WEBVIEW_URL_PREFIXES.some(prefix => lower.startsWith(prefix))) {
     return false;
   }
-  return (
-    lower.includes('/api/payment/ccavenue/callback') ||
-    lower.includes('/payment/ccavenue/callback') ||
-    lower.includes('/cart/payment/success') ||
-    lower.includes('/cart/payment/failure') ||
-    lower.includes('/post-ad/payment/success') ||
-    lower.includes('/post-ad/payment/failure') ||
-    lower.includes('encresp=') ||
-    lower.includes('enc_resp=')
+  return /\/(post-ad|cart|subscription|move-to-warehouse)\/payment\/(success|failure)(\?|#|\/|$)/.test(
+    lower,
   );
+};
+
+/**
+ * Payment error that keeps the API's `code` and `data` (e.g. 409
+ * DELIVERY_QUOTE_CHANGED carries the new courier quote in `data.delivery`).
+ */
+export class PaymentRequestError extends Error {
+  code?: string;
+  data?: Record<string, unknown> | null;
+
+  constructor(message: string, code?: string, data?: Record<string, unknown> | null) {
+    super(message);
+    this.name = 'PaymentRequestError';
+    this.code = code;
+    this.data = data ?? null;
+  }
+}
+
+/** Wraps any thrown value as a PaymentRequestError with a user-facing message. */
+export const toPaymentRequestError = (error: unknown): PaymentRequestError => {
+  if (error instanceof PaymentRequestError) {
+    return error;
+  }
+  const body = (error as { response?: { data?: { code?: unknown; data?: unknown } } })?.response
+    ?.data;
+  const code = typeof body?.code === 'string' ? body.code : undefined;
+  const data =
+    body?.data && typeof body.data === 'object' ? (body.data as Record<string, unknown>) : null;
+  return new PaymentRequestError(getPaymentErrorMessage(error), code, data);
 };
 
 export const getPaymentErrorMessage = (error: unknown): string => {
@@ -438,10 +408,10 @@ export const getPaymentErrorMessage = (error: unknown): string => {
   const serverMessage = err.response?.data?.message;
   if (
     typeof serverMessage === 'string' &&
-    serverMessage.toLowerCase().includes('ccavenue is not configured')
+    serverMessage.toLowerCase().includes('is not configured')
   ) {
     return __DEV__
-      ? 'Payment gateway is not configured on the server. Add CCA_* to backend .env, or enable dev credentials in app .env for testing.'
+      ? 'Payment gateway is not configured on the server. Set NETWORK_PAYMENT_API_KEY and NETWORK_PAYMENT_OUTLET_ID in the API .env.'
       : 'Payment is temporarily unavailable. Please try again later.';
   }
   if (status === 401) {

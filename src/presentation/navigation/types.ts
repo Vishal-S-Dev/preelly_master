@@ -15,7 +15,16 @@ export type UserFeedListingSource = 'posts' | 'saved' | 'liked';
 export type RootStackParamList = {
   Onboarding: undefined;
   MainTabs: NavigatorScreenParams<MainTabParamList> | undefined;
-  ChatThread: { threadId: string };
+  ChatThread: {
+    threadId: string;
+    /** Opened via "Message" from a user's profile (or any other plain "just chat with this
+     * person" entry point) rather than from a specific listing — the underlying thread is
+     * still necessarily tied to one of their products (the backend's `POST /api/chats` has no
+     * product-less "direct message" mode), but the screen should present it as an ordinary
+     * one-on-one conversation: no pinned product banner, no buyer/seller offer flow, exactly
+     * like a reel-share DM already does. */
+    openedAsDirectMessage?: boolean;
+  };
   ProductDetail: { productId: string; product?: Product };
   ProductImageGallery: {
     productId: string;
@@ -29,6 +38,7 @@ export type RootStackParamList = {
     initialIndex?: number;
   };
   EditProduct: { productId: string; product?: Product };
+  AdInsight: { productId: string; product?: Product };
   EditProductFlow: {
     productId: string;
     initialRoute?: Exclude<keyof EditProductStackParamList, 'EditProductHydrate'>;
@@ -114,6 +124,8 @@ export type RootStackParamList = {
     closeCreatePost?: boolean;
     paymentFlow?: PaymentFlowKind;
     productId?: string;
+    /** Move to Warehouse: the booking being paid (success opens its confirmation). */
+    warehouseBookingId?: string;
   };
   PaymentSuccess: PaymentResultParams;
   PaymentFailed: PaymentResultParams;
@@ -121,6 +133,26 @@ export type RootStackParamList = {
   PaymentCancelled: PaymentResultParams;
   PaymentHistory: undefined;
   BookmarkGroupListing: { groupId: string; groupName?: string };
+  /** B2B subscription — the user's plan (credits + active boosts). Website: /dashboard/subscription */
+  SubscriptionPlan: { group?: string; purchasedOrderId?: string } | undefined;
+  /** Package picker per category. Website: /dashboard/subscription/plans */
+  SubscriptionPackages: { categoryId?: string } | undefined;
+  /** Coupon + order summary + pay. Website: /dashboard/subscription/checkout */
+  SubscriptionCheckout: { subscriptionId: string; categoryId: string };
+  /** Spend credits on listings. Website: /dashboard/subscription/boost */
+  SubscriptionBoost: { group: string };
+  /** Pick & Drop details + live Lalamove courier tracking for a purchase. */
+  OrderDelivery: { orderId: string };
+  /** Move to Warehouse storage booking flow (web /move-to-warehouse). */
+  MoveToWarehouse:
+    | {
+        bookingId?: string;
+        step?: 'details' | 'location' | 'pricing' | 'review';
+        rootCategoryId?: string;
+      }
+    | undefined;
+  /** "Pickup booked" confirmation + tracking (web /move-to-warehouse/booking/:id). */
+  WarehouseBooking: { bookingId: string };
 };
 
 export type MainTabParamList = {

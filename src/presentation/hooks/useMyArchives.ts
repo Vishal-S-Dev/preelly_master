@@ -2,35 +2,35 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ProductApi } from '../../data/api/ProductApi';
 import { ArchivedListing, ArchiveSortKey } from '../../types/archives.types';
 import { roundMoney } from '../../utils/checkoutTotals';
+import { resolveListingPriceAmount, formatResolvedListingPrice } from '../../utils/listingPrice';
 
 const LIMIT = 12;
-
-const formatPrice = (value: number, currency = 'AED'): string =>
-  `${currency} ${roundMoney(value).toLocaleString('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
 
 const mapListing = (dto: {
   _id: string;
   title?: string;
   price?: number;
+  /** Real price field — `GET /api/user/listings` selects this alongside the legacy `price`. */
+  productPrice?: number;
   currency?: string;
   images?: string[];
   location?: string;
   category?: { name?: string };
   archivedAt?: string | null;
   updatedAt?: string;
-}): ArchivedListing => ({
-  id: dto._id,
-  title: dto.title?.trim() || 'Untitled ad',
-  priceLabel: formatPrice(dto.price ?? 0, dto.currency?.toUpperCase()),
-  categoryName: dto.category?.name || 'Uncategorized',
-  location: dto.location || null,
-  imageUrl: dto.images?.[0] ? ProductApi.withBase(dto.images[0]) : null,
-  archivedAt: dto.archivedAt ?? null,
-  updatedAt: dto.updatedAt ?? null,
-});
+}): ArchivedListing => {
+  const amount = resolveListingPriceAmount(dto);
+  return {
+    id: dto._id,
+    title: dto.title?.trim() || 'Untitled ad',
+    priceLabel: formatResolvedListingPrice(amount == null ? null : roundMoney(amount), dto.currency),
+    categoryName: dto.category?.name || 'Uncategorized',
+    location: dto.location || null,
+    imageUrl: dto.images?.[0] ? ProductApi.withBase(dto.images[0]) : null,
+    archivedAt: dto.archivedAt ?? null,
+    updatedAt: dto.updatedAt ?? null,
+  };
+};
 
 const getErrorMessage = (error: unknown, fallback: string): string => {
   if (error && typeof error === 'object' && 'response' in error) {

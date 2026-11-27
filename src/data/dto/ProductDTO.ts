@@ -100,6 +100,9 @@ export interface ProductDTO {
   images?: string[];
   location?: string;
   likes?: Array<string | { _id?: string }>;
+  /** Totals the API adds to list/detail responses (withEngagementCounts). */
+  likesCount?: number;
+  commentCount?: number;
   liked?: boolean;
   isLiked?: boolean;
   saved?: boolean;

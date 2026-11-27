@@ -48,17 +48,12 @@ export const ProductHeaderCard = memo<Props>(({ detail }) => {
       ).filter(field => hasValue(field.value)),
     [year, mileage, specsLabel],
   );
-  //const priceLabel = `${product.currency} ${product.price.toLocaleString()}`;
-
   return (
     <View style={pdStyles.headerCard}>
       <View style={pdStyles.badgeRow}>
-        {/*<View style={pdStyles.priceBadge}>
-          <Text style={pdStyles.priceBadgeText}>{priceLabel}</Text>
-        </View>*/}
         <GradientPriceBadge
           currency={product.currency}
-          price={product.price}
+          price={product.productPrice}
           size="compact"
         />
         <View style={AVAILABILITY_BADGE_STYLE[availability] ?? pdStyles.availableBadge}>

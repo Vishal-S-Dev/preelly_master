@@ -15,18 +15,29 @@ export interface PaymentInitiateRequest {
   couponCode?: string;
 }
 
-/** Normalized CCAvenue session data used by the WebView. */
+/**
+ * Payment session from POST /api/payment/(checkout|subscription/)initiate.
+ *
+ * - `network`: Network International (N-Genius). `paymentUrl` is the hosted
+ *   payment page — the WebView opens it (web: `window.location.assign`).
+ * - `ccavenue`: the backend still on CCAvenue returns `encRequest` +
+ *   `accessCode`; the WebView POSTs them to `paymentUrl` (web: hidden form).
+ *
+ * The gateway is whatever the API answers with, so the app follows the
+ * backend without an update when it switches.
+ */
+export type PaymentGateway = 'network' | 'ccavenue';
+
 export interface PaymentInitiateResponse {
-  accessCode: string;
-  encRequest: string;
-  merchantId?: string;
+  gateway: PaymentGateway;
+  /** CCAvenue only. */
+  encRequest?: string;
+  /** CCAvenue only. */
+  accessCode?: string;
   orderId: string;
   amount?: number;
   currency?: string;
   paymentUrl: string;
-  redirectUrl?: string;
-  cancelUrl?: string;
-  callbackUrl?: string;
   /** Raw backend payload for forward-compat. */
   raw: Record<string, unknown>;
 }
@@ -66,7 +77,7 @@ export interface PaymentHistoryPage {
 
 export type PaymentWebViewOutcome = 'success' | 'failure' | 'cancel' | 'unknown';
 
-export type PaymentFlowKind = 'cart' | 'post-ad' | 'boost';
+export type PaymentFlowKind = 'cart' | 'post-ad' | 'boost' | 'subscription' | 'warehouse';
 
 export interface PaymentResultParams {
   orderId: string;

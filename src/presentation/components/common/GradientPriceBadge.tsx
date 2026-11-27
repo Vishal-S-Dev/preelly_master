@@ -1,6 +1,7 @@
 import React, { memo } from 'react';
 import { Platform, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
+import { PRICE_ON_REQUEST_LABEL } from '../../../utils/listingPrice';
 
 export type GradientPriceBadgeSize = 'default' | 'compact';
 
@@ -80,7 +81,14 @@ const formatPrice = (price: string | number): string => {
 export const GradientPriceBadge = memo<GradientPriceBadgeProps>(
   ({ price, currency = 'AED', size = 'default', style, textStyle }) => {
     const sizeStyle = SIZE_STYLES[size];
-    const label = `${currency} ${formatPrice(price)}`;
+    // A resolved price of 0 (or non-numeric) means the listing has no real price — a
+    // giveaway, or a placeholder value never meant to reach display — so the badge reads
+    // "Price on request" instead of "AED 0" (mirrors web's `formatListingPrice`).
+    const numericPrice = parsePrice(price);
+    const label =
+      Number.isFinite(numericPrice) && numericPrice > 0
+        ? `${currency} ${formatPrice(price)}`
+        : PRICE_ON_REQUEST_LABEL;
 
     return (
       <View style={[styles.wrapper, sizeStyle.wrapper, style]}>

@@ -172,11 +172,31 @@ export const buildSelectedServiceRows = (
     });
 };
 
+/**
+ * Local calendar date as YYYY-MM-DD. `toISOString()` would use UTC and can
+ * shift the Pick & Drop day (e.g. 1 AM in Dubai is the previous day in UTC).
+ */
+export const toLocalIsoDate = (date: Date): string => {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+/** YYYY-MM-DD → a local Date at noon (no timezone day shift); other strings parse normally. */
+export const parseLocalIsoDate = (value: string): Date => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || '');
+  if (match) {
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12);
+  }
+  return new Date(value);
+};
+
 export const formatCartDate = (iso: string): string => {
   if (!iso) {
     return '';
   }
-  const date = new Date(iso);
+  const date = parseLocalIsoDate(iso);
   if (Number.isNaN(date.getTime())) {
     return iso;
   }

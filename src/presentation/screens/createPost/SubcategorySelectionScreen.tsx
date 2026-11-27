@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   FlatList,
   ListRenderItem,
@@ -42,6 +42,24 @@ export const SubcategorySelectionScreen: React.FC<Props> = ({ navigation, route 
     isError,
     refetch,
   } = useSubcategories(parentId);
+
+  // This screen is only ever pushed because its parent was flagged `isChild: true` — the
+  // backend's promise that children exist here. When that promise doesn't hold (the category
+  // tree's `isChild` flag is stale/wrong — confirmed happening for at least one real node,
+  // "Watches" under Fashion & Accessories), the parent is actually a leaf and the user would
+  // otherwise be stranded on a permanent "No subcategories available" screen with no way to
+  // ever reach the media step. Auto-continuing as if this were the leaf tap recovers exactly
+  // the flow `categoryHasChildren` should have produced in the first place.
+  const autoAdvancedRef = useRef(false);
+  const canAutoAdvance = !isLoading && !isError && items.length === 0;
+  useEffect(() => {
+    if (!canAutoAdvance || autoAdvancedRef.current) {
+      return;
+    }
+    autoAdvancedRef.current = true;
+    setSubcategory(parentId, headerTitle);
+    navigation.navigate('CreatePostMediaStep');
+  }, [canAutoAdvance, headerTitle, navigation, parentId, setSubcategory]);
 
   // --- Commented: property / classifieds special-case APIs ---
   // const isProperty = isPropertyCategory(categoryName);

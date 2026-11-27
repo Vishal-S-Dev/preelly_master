@@ -24,7 +24,7 @@ import {
   computeCheckoutTotals,
   formatAed,
 } from '../../../utils/checkoutTotals';
-import { openCcavenuePaymentWebView } from '../../../utils/openCcavenuePaymentWebView';
+import { openPaymentWebView } from '../../../utils/openPaymentWebView';
 import { CreatePostHeader } from '../../components/createPost/StepIndicator';
 import { usePayment } from '../../hooks/usePayment';
 import { useStableSafeAreaInsets } from '../../hooks/useStableSafeAreaInsets';
@@ -108,7 +108,7 @@ export const BuyPackageScreen: React.FC<Props> = ({ navigation, route }) => {
         couponCode: undefined,
       });
 
-      openCcavenuePaymentWebView(navigation, {
+      openPaymentWebView(navigation, {
         session,
         closeCreatePost: true,
         paymentFlow,
@@ -280,14 +280,24 @@ export const BuyPackageScreen: React.FC<Props> = ({ navigation, route }) => {
                         >
                           {plan.facilityWeek}
                         </Text>
+                        {/* "AED" on its own line so the full amount (e.g. 29.99) fits a
+                            quarter-width chip at any font scale. */}
+                        <Text
+                          style={[styles.planCurrency, selected && styles.planAmountSelected]}
+                          numberOfLines={1}
+                        >
+                          AED
+                        </Text>
                         <Text
                           style={[
                             styles.planAmount,
                             selected && styles.planAmountSelected,
                           ]}
                           numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.75}
                         >
-                          {formatAed(plan.facilityAmount)}
+                          {formatAed(plan.facilityAmount).replace(/^\s*AED\s*/i, '')}
                         </Text>
                       </Pressable>
                     );

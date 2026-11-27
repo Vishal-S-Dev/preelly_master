@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   BackHandler,
+  Linking,
   Platform,
   Pressable,
   Text,
@@ -15,26 +16,14 @@ import { RootStackParamList } from '../../navigation/types';
 import { paymentService } from '../../../services/payment.service';
 import {
   buildCcavenueCheckoutHtml,
-  isCcavenueGatewayUrl,
-  isPaymentCompletionUrl,
-  resolveCcavenueHtmlBaseUrl,
+  isGatewayReturnUrl,
+  isPaymentResultPageUrl,
 } from '../../../utils/paymentUtils';
 import { PaymentLoader } from '../../components/payment/PaymentLoader';
 import { useStableSafeAreaInsets } from '../../hooks/useStableSafeAreaInsets';
 import { PAYMENT_COLORS, paymentStyles } from './paymentStyles';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'PaymentWebView'>;
-
-const urlMatches = (url: string, candidates: Array<string | undefined>) => {
-  const lower = url.toLowerCase();
-  return candidates.some(candidate => {
-    if (!candidate) {
-      return false;
-    }
-    const c = candidate.toLowerCase();
-    return lower.startsWith(c) || lower.includes(c);
-  });
-};
 
 const isIgnorableNavUrl = (url?: string | null) => {
   if (!url) {
@@ -44,28 +33,47 @@ const isIgnorableNavUrl = (url?: string | null) => {
   return (
     lower.startsWith('about:') ||
     lower.startsWith('data:') ||
-    lower.startsWith('blob:') ||
-    lower === 'about:blank'
+    lower.startsWith('blob:')
   );
 };
 
+const isWebUrl = (url: string) => /^https?:\/\//i.test(url);
+
+/**
+ * Payment gateway WebView — follows whichever gateway the API answered with:
+ *
+ * - N-Genius: open `paymentUrl` (hosted page). N-Genius sends the shopper to
+ *   {API}/api/payment/network/return|cancel/:orderId, the API verifies the
+ *   order and redirects to the website result page.
+ * - CCAvenue: POST encRequest + access_code to `paymentUrl` (the website's
+ *   hidden form). CCAvenue posts back to {API}/api/payment/ccavenue/callback,
+ *   which redirects to the same website result page.
+ *
+ * Either way the app intercepts the result-page redirect and shows its own
+ * result screen, with the status read from the API.
+ */
 export const PaymentWebViewScreen: React.FC<Props> = ({ navigation, route }) => {
   const insets = useStableSafeAreaInsets();
-  const { session, closeCreatePost, paymentFlow, productId } = route.params;
+  const { session, closeCreatePost, paymentFlow, productId, warehouseBookingId } = route.params;
   const [progress, setProgress] = useState(0);
   const [loading, setLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
   const [webError, setWebError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const handledRef = useRef(false);
-  const gatewayEnteredRef = useRef(false);
-  const fatalErrorRef = useRef(false);
+  /** True once the hosted payment page has loaded at least once. */
+  const gatewayLoadedRef = useRef(false);
+  /** True once N-Genius has sent the shopper back to our API. */
+  const returnedRef = useRef(false);
   const webRef = useRef<WebView>(null);
 
-  const html = useMemo(() => buildCcavenueCheckoutHtml(session), [session]);
-  const htmlBaseUrl = useMemo(
-    () => resolveCcavenueHtmlBaseUrl(session.paymentUrl),
-    [session.paymentUrl],
+  const source = useMemo(
+    () =>
+      session.gateway === 'ccavenue'
+        ? // about:blank base: no network request for the wrapper page itself.
+          { html: buildCcavenueCheckoutHtml(session), baseUrl: 'about:blank' }
+        : { uri: session.paymentUrl },
+    [session],
   );
 
   const finishWithTransaction = useCallback(async () => {
@@ -73,6 +81,7 @@ export const PaymentWebViewScreen: React.FC<Props> = ({ navigation, route }) => 
       return;
     }
     handledRef.current = true;
+    webRef.current?.stopLoading();
     setVerifying(true);
     try {
       const tx = await paymentService.waitForTransactionStatus(session.orderId);
@@ -88,7 +97,10 @@ export const PaymentWebViewScreen: React.FC<Props> = ({ navigation, route }) => 
         productId,
       };
 
-      if (tx.status === 'SUCCESS') {
+      if (tx.status === 'SUCCESS' && paymentFlow === 'warehouse' && warehouseBookingId) {
+        // Storage booking paid → its "Pickup booked" page (web redirects the same way).
+        navigation.replace('WarehouseBooking', { bookingId: warehouseBookingId });
+      } else if (tx.status === 'SUCCESS') {
         navigation.replace('PaymentSuccess', common);
       } else if (tx.status === 'CANCELLED') {
         navigation.replace('PaymentCancelled', common);
@@ -109,48 +121,57 @@ export const PaymentWebViewScreen: React.FC<Props> = ({ navigation, route }) => 
     } finally {
       setVerifying(false);
     }
-  }, [closeCreatePost, navigation, paymentFlow, productId, session.amount, session.orderId]);
+  }, [closeCreatePost, navigation, paymentFlow, productId, session.amount, session.orderId, warehouseBookingId]);
 
+  /**
+   * Returns false when the WebView must not load `url` (the website result
+   * page, or a non-web link handed to the OS).
+   */
   const handleNavigationUrl = useCallback(
-    (url?: string | null) => {
-      if (!url || handledRef.current || isIgnorableNavUrl(url)) {
-        return;
+    (url?: string | null): boolean => {
+      if (!url || isIgnorableNavUrl(url)) {
+        return true;
       }
-
-      if (isCcavenueGatewayUrl(url)) {
-        gatewayEnteredRef.current = true;
-        fatalErrorRef.current = false;
-        setWebError(null);
-        return;
+      if (handledRef.current) {
+        return false;
       }
-
-      if (!gatewayEnteredRef.current) {
-        return;
-      }
-
-      const matchedExplicit = urlMatches(url, [
-        session.redirectUrl,
-        session.cancelUrl,
-        session.callbackUrl,
-      ]);
-
-      if (matchedExplicit || isPaymentCompletionUrl(url)) {
+      if (isPaymentResultPageUrl(url)) {
         void finishWithTransaction();
+        return false;
       }
+      if (isGatewayReturnUrl(url)) {
+        // Let the API's return/cancel endpoint load: it verifies the order with
+        // N-Genius and records the outcome before redirecting.
+        returnedRef.current = true;
+        return true;
+      }
+      if (!isWebUrl(url)) {
+        // e.g. bank app deep links during 3-D Secure.
+        Linking.openURL(url).catch(() => undefined);
+        return false;
+      }
+      return true;
     },
-    [
-      finishWithTransaction,
-      session.callbackUrl,
-      session.cancelUrl,
-      session.redirectUrl,
-    ],
+    [finishWithTransaction],
   );
 
   const onNavChange = useCallback(
     (navState: WebViewNavigation) => {
-      handleNavigationUrl(navState.url);
+      const { url } = navState;
+      if (!url || handledRef.current) {
+        return;
+      }
+      // Android may not report server redirects to onShouldStartLoadWithRequest.
+      if (isPaymentResultPageUrl(url)) {
+        void finishWithTransaction();
+        return;
+      }
+      // API return endpoint finished loading without redirecting (e.g. error page).
+      if (isGatewayReturnUrl(url) && !navState.loading) {
+        void finishWithTransaction();
+      }
     },
-    [handleNavigationUrl],
+    [finishWithTransaction],
   );
 
   const onCancel = useCallback(() => {
@@ -190,79 +211,54 @@ export const PaymentWebViewScreen: React.FC<Props> = ({ navigation, route }) => 
   }, [onCancel]);
 
   const retryPaymentPage = useCallback(() => {
-    fatalErrorRef.current = false;
+    if (returnedRef.current) {
+      // Already back from N-Genius — re-check the order instead of reopening it.
+      void finishWithTransaction();
+      return;
+    }
     handledRef.current = false;
-    gatewayEnteredRef.current = false;
+    gatewayLoadedRef.current = false;
     setWebError(null);
     setLoading(true);
     setProgress(0);
     setReloadKey(key => key + 1);
-  }, []);
+  }, [finishWithTransaction]);
 
   /**
-   * Only treat hard network failures as fatal.
-   * CCAvenue / redirects often emit HTTP status noise that must not blank the WebView.
+   * Only a failure to open the hosted payment page is fatal. After the shopper
+   * is back from N-Genius, any load error (e.g. an unreachable website result
+   * page) just means: verify the order with the API.
    */
   const onWebViewError = useCallback(
     (event?: {
       nativeEvent?: { description?: string; code?: number; domain?: string; url?: string };
     }) => {
-      if (gatewayEnteredRef.current || handledRef.current) {
+      if (handledRef.current) {
         return;
       }
-      if (fatalErrorRef.current) {
+      if (returnedRef.current) {
+        void finishWithTransaction();
         return;
       }
-      fatalErrorRef.current = true;
+      if (gatewayLoadedRef.current) {
+        return;
+      }
       const native = event?.nativeEvent;
-      const code = native?.code;
-      const description = native?.description;
-      const failedUrl = native?.url;
       if (__DEV__) {
         console.warn('[PaymentWebView] load error', {
-          code,
+          code: native?.code,
           domain: native?.domain,
-          description,
-          url: failedUrl,
-          paymentUrl: session.paymentUrl,
+          description: native?.description,
+          url: native?.url,
         });
       }
-
-      // iOS NSURLErrorCannotConnectToHost (-1004): usually localhost callback or unreachable host.
-      const looksLocal =
-        typeof failedUrl === 'string' &&
-        (failedUrl.includes('localhost') || failedUrl.includes('127.0.0.1'));
-      if (code === -1004 || looksLocal) {
-        setWebError(
-          looksLocal
-            ? 'Payment callback points to localhost, which this phone cannot reach. Set API BASE_URL / BACKEND_URL to your public server IP (not localhost), restart the API, and try again.'
-            : 'Could not connect to the payment server. Check that the device can reach the internet and that the API callback URL is a public host (not localhost).',
-        );
-        return;
-      }
-
       setWebError(
-        description
-          ? `Unable to open payment gateway. ${description}`
-          : 'Unable to load payment page. Check your connection.',
+        native?.description
+          ? `Unable to open the payment page. ${native.description}`
+          : 'Unable to load the payment page. Check your connection.',
       );
     },
-    [session.paymentUrl],
-  );
-
-  const onHttpError = useCallback(
-    (event: { nativeEvent?: { statusCode?: number; url?: string } }) => {
-      const status = event.nativeEvent?.statusCode ?? 0;
-      const url = event.nativeEvent?.url ?? '';
-      // Gateway redirects / intermediate pages often surface as HTTP errors — ignore.
-      if (status < 500 || isCcavenueGatewayUrl(url) || gatewayEnteredRef.current) {
-        return;
-      }
-      if (__DEV__) {
-        console.warn('[PaymentWebView] http error', status, url);
-      }
-    },
-    [],
+    [finishWithTransaction],
   );
 
   if (verifying) {
@@ -315,30 +311,30 @@ export const PaymentWebViewScreen: React.FC<Props> = ({ navigation, route }) => 
         <View style={{ flex: 1 }}>
           <WebView
             ref={webRef}
-            key={`ccavenue-${reloadKey}`}
-            originWhitelist={['https://*', 'http://*', 'about:blank']}
-            source={{ html, baseUrl: htmlBaseUrl }}
+            key={`${session.gateway}-${reloadKey}`}
+            originWhitelist={['*']}
+            source={source}
             onLoadProgress={e => setProgress(e.nativeEvent.progress)}
             onLoadStart={() => setLoading(true)}
-            onLoadEnd={() => setLoading(false)}
-            onNavigationStateChange={onNavChange}
-            onShouldStartLoadWithRequest={request => {
-              // Allow the initial HTML document + all gateway / callback navigations.
-              if (isIgnorableNavUrl(request.url)) {
-                return true;
+            onLoadEnd={(event: { nativeEvent?: { url?: string } }) => {
+              setLoading(false);
+              // The CCAvenue wrapper (about:blank) loading doesn't count as the gateway.
+              if (!/^about:/i.test(event.nativeEvent?.url ?? '')) {
+                gatewayLoadedRef.current = true;
               }
-              handleNavigationUrl(request.url);
-              return true;
             }}
+            onNavigationStateChange={onNavChange}
+            onShouldStartLoadWithRequest={request =>
+              handleNavigationUrl(request.url)
+            }
             onError={onWebViewError}
-            onHttpError={onHttpError}
             startInLoadingState
             javaScriptEnabled
             domStorageEnabled
             thirdPartyCookiesEnabled
             sharedCookiesEnabled
             setSupportMultipleWindows={false}
-            mixedContentMode="always"
+            mixedContentMode="compatibility"
             allowsInlineMediaPlayback
             allowsBackForwardNavigationGestures={false}
             cacheEnabled={false}

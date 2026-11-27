@@ -71,7 +71,8 @@ const mapAuthToProfile = (
   stats,
 });
 
-export const useProfileData = (initialTab: ProfileTabKey = 'liked') => {
+// Profile opens on the user's own listings (grid tab), not Liked.
+export const useProfileData = (initialTab: ProfileTabKey = 'posts') => {
   const authUser = useAppSelector(state => state.auth.user);
   const userId = authUser?.id ?? null;
 

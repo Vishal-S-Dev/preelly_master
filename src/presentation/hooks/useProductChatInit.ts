@@ -31,7 +31,11 @@ export const useProductChatInit = () => {
   const [openingChat, setOpeningChat] = useState(false);
 
   const openChat = useCallback(
-    async (productId: string | undefined, sellerId: string | null) => {
+    async (
+      productId: string | undefined,
+      sellerId: string | null,
+      options?: { openedAsDirectMessage?: boolean },
+    ) => {
       if (openingChat) {
         return;
       }
@@ -50,7 +54,10 @@ export const useProductChatInit = () => {
         const { thread } = await dispatch(
           createOrGetProductChat({ productId, sellerId }),
         ).unwrap();
-        navigation.navigate('ChatThread', { threadId: thread.id });
+        navigation.navigate('ChatThread', {
+          threadId: thread.id,
+          openedAsDirectMessage: options?.openedAsDirectMessage,
+        });
       } catch (error) {
         const message =
           typeof error === 'string' ? error : 'Could not open chat. Please try again.';

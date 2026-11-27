@@ -3,7 +3,6 @@ import { STORAGE_KEYS } from '../../constants/appConstants';
 import { ENV } from '../../constants/env';
 import { storage } from '../../utils/storage';
 import { API_ENDPOINTS } from '../../constants/appConstants';
-import { redactCcavenueFields } from '../../constants/ccavenueEnv';
 import { RefreshTokenResponseDto } from '../dto/authDto';
 
 export const httpClient = axios.create({
@@ -91,7 +90,7 @@ httpClient.interceptors.request.use(
       `[HTTP:REQUEST] ${String(config.method).toUpperCase()} ${config.baseURL ?? ''}${config.url ?? ''}`,
       `\nheaders=${safeSerialize({ ...config.headers, Authorization: authHeader })}`,
       `\nparams=${safeSerialize(config.params)}`,
-      `\ndata=${safeSerialize(redactCardFields(redactCcavenueFields(config.data)))}`,
+      `\ndata=${safeSerialize(redactCardFields(config.data))}`,
     );
     return config;
   },
@@ -132,7 +131,7 @@ httpClient.interceptors.response.use(
       `[HTTP:ERROR] ${status ?? 'NO_STATUS'} ${String(originalRequest?.method).toUpperCase()} ${originalRequest?.baseURL ?? ''}${originalRequest?.url ?? ''}`,
       `\nerror=${error.message}`,
       `\nresponse=${safeSerialize(error.response?.data)}`,
-      `\nrequest-data=${safeSerialize(redactCardFields(redactCcavenueFields(originalRequest?.data)))}`,
+      `\nrequest-data=${safeSerialize(redactCardFields(originalRequest?.data))}`,
     );
 
     if (

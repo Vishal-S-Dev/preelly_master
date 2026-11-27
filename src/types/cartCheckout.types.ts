@@ -82,6 +82,15 @@ export interface PickDropInfo {
   zoneName?: string;
   zoneCode?: string;
   distanceKm?: number;
+  placeId?: string;
+  /** 'LALAMOVE' (courier quote) or the legacy zone pricing. */
+  provider?: string;
+  /**
+   * The backend quote shown to the buyer. Sent back at checkout as
+   * `pickDrop.delivery` so the API can refuse payment if the courier price
+   * changed (409 DELIVERY_QUOTE_CHANGED) — same as web CartCheckoutPage.
+   */
+  delivery?: DeliveryPriceCalculation | null;
 }
 
 export interface DeliveryPriceRequest {
@@ -90,40 +99,55 @@ export interface DeliveryPriceRequest {
   dropLongitude: number;
   dropAddress: string;
   placeId?: string;
+  /** Pick & Drop date (YYYY-MM-DD): Lalamove prices the scheduled pickup for it. */
+  pickupDate?: string;
 }
 
 export interface DeliveryPriceZone {
-  id: string;
+  id: string | null;
   name: string;
   code: string;
 }
 
 export interface DeliveryPriceDistance {
-  meters: number;
-  kilometers: number;
-  durationSeconds: number;
+  meters: number | null;
+  kilometers: number | null;
+  durationSeconds: number | null;
   provider: string;
 }
 
 export interface DeliveryPricePricing {
   pricingType: string;
   currency: string;
-  baseFare: number;
-  basePrice: number;
-  extraKm: number;
-  extraKmPrice: number;
-  minPrice: number;
-  maxPrice: number;
   totalPrice: number;
-  appliedSlab: unknown;
+  // Zone pricing
+  baseFare?: number;
+  basePrice?: number;
+  extraKm?: number;
+  extraKmPrice?: number;
+  minPrice?: number;
+  maxPrice?: number;
+  appliedSlab?: unknown;
+  // Lalamove pricing
+  breakdown?: unknown;
+  serviceType?: string;
+  specialRequests?: string[];
+  scheduledAt?: string | null;
+  quotationId?: string;
+  quotationExpiresAt?: string | null;
 }
 
 export interface DeliveryPriceCalculation {
+  /** 'LALAMOVE' for a courier quote; absent for legacy zone pricing. */
+  provider?: string;
+  /** For Lalamove this names the courier, e.g. "Lalamove (car)". */
   zone: DeliveryPriceZone;
   pickup: { latitude: number; longitude: number; address: string; source: string };
   drop: { latitude: number; longitude: number; address: string; placeId?: string };
   distance: DeliveryPriceDistance;
   pricing: DeliveryPricePricing;
+  /** Vehicle + helpers the courier will be booked with (Lalamove). */
+  courier?: unknown;
   calculatedAt: string;
 }
 

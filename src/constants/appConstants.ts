@@ -1,5 +1,7 @@
 export const STORAGE_KEYS = {
   ACCESS_TOKEN: 'preelly_access_token',
+  /** Last category picked on the subscription packages screen. */
+  SUBSCRIPTION_CATEGORY: 'preelly_subscription_category',
   REFRESH_TOKEN: 'preelly_refresh_token',
   USER_DATA: 'preelly_user_data',
   ONBOARDING_COMPLETED: 'preelly_onboarding_completed',
@@ -57,7 +59,8 @@ export const API_ENDPOINTS = {
   STORAGE_FACILITIES: '/api/v1/web/storage-facilities',
   PAYMENT_INITIATE: '/api/payment/initiate',
   PAYMENT_CHECKOUT_INITIATE: '/api/payment/checkout/initiate',
-  PAYMENT_CALLBACK: '/api/payment/ccavenue/callback',
+  PAYMENT_SUBSCRIPTION_INITIATE: '/api/payment/subscription/initiate',
+  PAYMENT_RETURN: '/api/payment/network/return',
   /** List endpoint: GET /api/payment/transactions (plural — not a typo, differs from the singular detail route below). */
   PAYMENT_TRANSACTIONS: '/api/payment/transactions',
   /** Single-transaction detail: GET /api/payment/transaction/:orderId (singular). */
@@ -66,11 +69,14 @@ export const API_ENDPOINTS = {
   PAYMENT_INVOICE: '/api/payment/invoice',
   CART: '/api/cart',
   CART_ADD_FROM_OFFER: '/api/cart/from-offer',
+  CART_CANCEL_OFFER: '/api/cart/cancel-offer',
   CART_PREELLY_CONDITIONS: '/api/cart/preelly-conditions',
   CART_PREELLY_NOT_INTERESTED: '/api/cart/preelly-not-interested',
   CHECKOUT_SERVICES: '/api/v1/web/checkout-services',
   BUYER_COUPON_VALIDATE: '/api/buyer-coupon/validate',
   DELIVERY_CALCULATE_PRICE: '/api/v1/web/delivery/calculate-price',
+  /** Courier (Lalamove) deliveries: GET /:id, GET ?orderId=, POST /:id/cancel. */
+  DELIVERY: '/api/delivery',
 } as const;
 
 export const PAGINATION = {

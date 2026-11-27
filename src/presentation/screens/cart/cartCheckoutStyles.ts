@@ -29,6 +29,8 @@ export const CART_COLORS = {
 
 export const cartCheckoutStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: CART_COLORS.bg },
+  keyboardAvoider: { flex: 1 },
+  scrollFlex: { flex: 1 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -46,7 +48,10 @@ export const cartCheckoutStyles = StyleSheet.create({
   content: {
     paddingHorizontal: wp('5%'),
     paddingTop: hp('1%'),
-    paddingBottom: hp('16%'),
+    // Just breathing room now — the footer is a normal flex sibling below the ScrollView
+    // (not an absolute overlay), so it no longer needs a large reserved gap to avoid
+    // covering the last row.
+    paddingBottom: hp('2%'),
   },
   secureTitle: {
     ...fontText.semibold13,
@@ -343,15 +348,25 @@ export const cartCheckoutStyles = StyleSheet.create({
     color: CART_COLORS.secureTitle,
   },
   footer: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
+    // Deliberately NOT `position: 'absolute'` — that combination is fragile with
+    // KeyboardAvoidingView: its 'padding' behavior only ever adds `paddingBottom` to
+    // itself (see KeyboardAvoidingView.js's `case 'padding'`), which reliably pushes
+    // normal in-flow siblings up but an absolutely-positioned overlay doesn't reliably
+    // participate in that layout change (a well-known RN gotcha — the button visually
+    // stayed put, or ended up hidden under the keyboard, instead of riding above it). As
+    // a normal flex sibling after the `flex: 1` ScrollView, it's guaranteed to move: it's
+    // laid out right after whatever space the keyboard-shrunk ScrollView leaves it.
     paddingHorizontal: wp('5%'),
     paddingTop: 10,
     backgroundColor: CART_COLORS.bg,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: CART_COLORS.border,
+    // Reads as elevated above the scrollable content behind it — same convention as the
+    // other sticky footers in this app (see profileEditStyles.ts).
+    ...Platform.select({
+      ios: { shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 8, shadowOffset: { width: 0, height: -3 } },
+      android: { elevation: 8 },
+    }),
   },
   payBtn: {
     backgroundColor: CART_COLORS.primary,

@@ -20,6 +20,7 @@ import { useMapLocationPicker } from '../../hooks/useMapLocationPicker';
 import { buildStaticMapPreviewUrl } from '../../../utils/staticMapUrl';
 import { resolveGoogleMapsProvider } from '../../../utils/mapProvider';
 import { getMapsNativeModule } from '../../../utils/mapsNativeModule';
+import { isPinPlaced } from '../../../utils/mapRegionUtils';
 import { AddressMapPickerScreen } from '../../screens/profile/edit/components/AddressMapPickerModal';
 import { getLocationMapPickerStyles } from './locationMapPickerStyles';
 
@@ -38,6 +39,8 @@ interface Props {
    */
   showAddressFields?: boolean;
   showTip?: boolean;
+  /** City resolved from the pin / GPS (fills the form's "Location" field). */
+  onCityChange?: (value: string) => void;
 }
 
 const INFO_MESSAGE =
@@ -54,6 +57,7 @@ export const LocationMapPicker = memo<Props>(
     onCoordinateChange,
     showAddressFields = true,
     showTip = true,
+    onCityChange,
   }) => {
     const theme = useAppTheme();
     const mapStyles = useMemo(() => getLocationMapPickerStyles(theme), [theme]);
@@ -65,14 +69,17 @@ export const LocationMapPicker = memo<Props>(
     const mapsModule = useMemo(() => getMapsNativeModule(), []);
     const googleProvider = useMemo(() => resolveGoogleMapsProvider(), []);
 
-    // Keep existing auto GPS / reverse-geocode behavior for default coordinates.
-    useMapLocationPicker({
-      latitude,
-      longitude,
-      onCoordinateChange,
-      onLocateYourItemChange,
-      onAddressChange,
-    });
+    // Auto GPS on open (pin still at the default) + reverse geocode; the
+    // button below re-runs it on demand.
+    const { isLocating, isGeocoding, statusMessage, handleCurrentLocationPress } =
+      useMapLocationPicker({
+        latitude,
+        longitude,
+        onCoordinateChange,
+        onLocateYourItemChange,
+        onAddressChange,
+        onCityChange,
+      });
 
     const region = useMemo(
       () => ({
@@ -211,6 +218,17 @@ export const LocationMapPicker = memo<Props>(
 
           <Text style={mapStyles.cardDescription}>{INFO_MESSAGE}</Text>
 
+          {/* Web LocationMapPicker shows the same hint until the pin is placed. */}
+          {!isPinPlaced(latitude, longitude) ? (
+            <View style={pinHintStyles.box} accessibilityRole="alert">
+              <Icon name="alert-outline" size={16} color="#92400E" />
+              <Text style={pinHintStyles.text}>
+                Tap the map and place the pin where the item is. This is where a courier collects
+                it for Pick & Drop.
+              </Text>
+            </View>
+          ) : null}
+
           <View style={mapStyles.mapShell}>
             {mapsModule ? renderNativePreview() : renderStaticPreview()}
 
@@ -221,6 +239,26 @@ export const LocationMapPicker = memo<Props>(
               accessibilityLabel="Open map to select location"
             />
           </View>
+
+          <Pressable
+            style={locateStyles.button}
+            onPress={handleCurrentLocationPress}
+            disabled={isLocating}
+            accessibilityRole="button"
+            accessibilityLabel="Use my current location"
+          >
+            {isLocating || isGeocoding ? (
+              <ActivityIndicator size="small" color={theme.primary} />
+            ) : (
+              <Icon name="crosshairs-gps" size={18} color={theme.primary} />
+            )}
+            <Text style={[locateStyles.text, { color: theme.primary }]}>
+              {isLocating ? 'Finding your location…' : 'Use my current location'}
+            </Text>
+          </Pressable>
+          {statusMessage && !isLocating ? (
+            <Text style={locateStyles.error}>{statusMessage}</Text>
+          ) : null}
         </View>
 
         {showAddressFields ? (
@@ -310,4 +348,33 @@ const previewStyles = StyleSheet.create({
     justifyContent: 'center',
     paddingBottom: 28,
   },
+});
+
+const locateStyles = StyleSheet.create({
+  button: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#EEF2FF',
+  },
+  text: { fontSize: 14, fontWeight: '600' },
+  error: { marginTop: 8, fontSize: 12, lineHeight: 17, color: '#B91C1C' },
+});
+
+const pinHintStyles = StyleSheet.create({
+  box: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    marginBottom: 10,
+    borderRadius: 8,
+    backgroundColor: '#FFFBEB',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  text: { flex: 1, fontSize: 12, lineHeight: 17, color: '#92400E' },
 });

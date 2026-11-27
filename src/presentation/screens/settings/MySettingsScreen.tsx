@@ -151,6 +151,11 @@ export const MySettingsScreen: React.FC<Props> = ({ navigation }) => {
             onPress={() => navigation.navigate('PaymentHistory')}
           />*/}
           <SettingsMenuItem
+            icon="crown-outline"
+            label="Subscription"
+            onPress={() => navigation.navigate('SubscriptionPlan')}
+          />
+          <SettingsMenuItem
             icon="cancel"
             label="Blocked Users"
             onPress={() => navigation.navigate('BlockedUsers')}
